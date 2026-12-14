@@ -17,7 +17,7 @@
   <ItemGroup>
     <PackageReference Include="BenchmarkDotNet" Version="0.16.0-preview.2" />
     <PackageReference Include="Dapper" Version="2.1.100" />
-    <PackageReference Include="Usa.Smart.Mock.Data" Version="3.2.0" />
+    <PackageReference Include="Usa.Smart.Mock.Data" Version="3.3.0" />
   </ItemGroup>
 
   <ItemGroup>
