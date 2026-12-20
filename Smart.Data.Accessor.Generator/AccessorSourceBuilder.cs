@@ -507,6 +507,12 @@ internal static class AccessorSourceBuilder
                     : $"this.__providerSelector.GetProvider({CodeExpressionHelper.StringLiteral(providerName)}).CreateConnection()";
                 var connKeyword = isReader ? "var" : "using var";
                 builder.Indent().Append(connKeyword).Append(" __connection = ").Append(providerCallExpression).Append(";").NewLine();
+                if (isReader)
+                {
+                    builder.Indent().Append("global::System.Data.Common.DbCommand? __cmd = null;").NewLine();
+                    builder.Indent().Append("try").NewLine();
+                    builder.BeginScope();
+                }
                 if (isAsync)
                 {
                     builder.Indent().Append("await __connection.OpenAsync(").Append(cancellationExpression).Append(").ConfigureAwait(false);").NewLine();
@@ -515,14 +521,21 @@ internal static class AccessorSourceBuilder
                 {
                     builder.Indent().Append("__connection.Open();").NewLine();
                 }
-                builder.Indent().Append(cmdKeyword).Append(" __cmd = __connection.CreateCommand();").NewLine();
+                if (isReader)
+                {
+                    builder.Indent().Append("__cmd = __connection.CreateCommand();").NewLine();
+                }
+                else
+                {
+                    builder.Indent().Append(cmdKeyword).Append(" __cmd = __connection.CreateCommand();").NewLine();
+                }
                 commandSource = "__connection";
                 break;
             }
         }
         _ = commandSource;
 
-        if (isReader)
+        if (isReader && !ownsConnectionForReader)
         {
             // リーダーへの所有権移譲前に失敗した場合は、このメソッドでリソースを破棄する。
             // Dispose resources here if execution fails before ownership transfers to the reader.
@@ -607,18 +620,26 @@ internal static class AccessorSourceBuilder
             builder.BeginScope();
             if (isAsync)
             {
-                builder.Indent().Append("await __cmd.DisposeAsync().ConfigureAwait(false);").NewLine();
                 if (ownsConnectionForReader)
                 {
+                    builder.Indent().Append("if (__cmd is not null) await __cmd.DisposeAsync().ConfigureAwait(false);").NewLine();
                     builder.Indent().Append("await __connection.DisposeAsync().ConfigureAwait(false);").NewLine();
+                }
+                else
+                {
+                    builder.Indent().Append("await __cmd.DisposeAsync().ConfigureAwait(false);").NewLine();
                 }
             }
             else
             {
-                builder.Indent().Append("__cmd.Dispose();").NewLine();
                 if (ownsConnectionForReader)
                 {
+                    builder.Indent().Append("__cmd?.Dispose();").NewLine();
                     builder.Indent().Append("__connection.Dispose();").NewLine();
+                }
+                else
+                {
+                    builder.Indent().Append("__cmd.Dispose();").NewLine();
                 }
             }
             builder.Indent().Append("throw;").NewLine();

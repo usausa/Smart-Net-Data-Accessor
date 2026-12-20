@@ -24,23 +24,48 @@ public sealed class WrappedReader : DbDataReader
     {
         if (disposing)
         {
-            reader.Dispose();
-            command.Dispose();
-            ownedConnection?.Dispose();
+            try
+            {
+                reader.Dispose();
+            }
+            finally
+            {
+                try
+                {
+                    command.Dispose();
+                }
+                finally
+                {
+                    ownedConnection?.Dispose();
+                }
+            }
         }
         base.Dispose(disposing);
     }
 
+#pragma warning disable CA2215
     public override async ValueTask DisposeAsync()
     {
-        await reader.DisposeAsync().ConfigureAwait(false);
-        await command.DisposeAsync().ConfigureAwait(false);
-        if (ownedConnection is not null)
+        try
         {
-            await ownedConnection.DisposeAsync().ConfigureAwait(false);
+            await reader.DisposeAsync().ConfigureAwait(false);
         }
-        await base.DisposeAsync().ConfigureAwait(false);
+        finally
+        {
+            try
+            {
+                await command.DisposeAsync().ConfigureAwait(false);
+            }
+            finally
+            {
+                if (ownedConnection is not null)
+                {
+                    await ownedConnection.DisposeAsync().ConfigureAwait(false);
+                }
+            }
+        }
     }
+#pragma warning restore CA2215
 
     public override int Depth
     {
