@@ -7,8 +7,8 @@ using Smart.Data.Accessor.Shared.Builders;
 
 using SourceGenerateHelper;
 
-// MySQL Builder の emit：種別毎の SQL 組み立て(バッククォート、LIMIT/OFFSET、ON DUPLICATE KEY UPDATE / REPLACE / INSERT IGNORE)。
-// Emit for the MySQL builder: per-kind SQL assembly (backtick quoting, LIMIT/OFFSET, ON DUPLICATE KEY UPDATE / REPLACE / INSERT IGNORE).
+// MySQL 用モデルから、MySQL 固有の SQL とパラメータを組み立てるヘルパーを生成する。
+// Generates helpers that assemble MySQL-specific SQL and parameters from query builder models.
 internal static class MySqlSourceBuilder
 {
     public static void EmitMethod(SourceBuilder builder, MySqlMethodModel method)
@@ -52,10 +52,6 @@ internal static class MySqlSourceBuilder
         SqlEmit.CloseMethod(builder);
     }
 
-    // INSERT 系(INSERT INTO / REPLACE INTO / INSERT IGNORE INTO)の列・値・束縛を共通で組み立てる。verb は INTO までの先頭句。
-    // エンティティモードは非 [DatabaseManaged] 列、パラメータモードはバインドパラメータを列・値にする。
-    // Build the shared columns / values / bindings for the INSERT family; verb is the leading clause through INTO.
-    // Entity mode uses the non-[DatabaseManaged] columns, parameter mode uses the bind parameters.
     private static void EmitInsertForm(SourceBuilder builder, string verb, MySqlMethodModel model, string tableName, EquatableArray<ColumnBinding> columns, string? entityParamName)
     {
         if (entityParamName is not null)
@@ -82,14 +78,6 @@ internal static class MySqlSourceBuilder
         }
     }
 
-    // INSERT ... ON DUPLICATE KEY UPDATE を組み立てる。INSERT 列は「[Key] ∪ 非 [DatabaseManaged]」、更新は非キー・
-    // 非 [DatabaseManaged] 列を `col = VALUES(col)` で。更新対象が無ければ全列。
-    // UPSERT はキー値を呼び出し側が持ち込む操作なので、auto_increment 主キー([Key]+[DatabaseManaged])でも INSERT 列に
-    // 含める(除外すると新値が採番されて重複キーにならず、常に INSERT になる)。
-    // Build INSERT ... ON DUPLICATE KEY UPDATE. INSERT columns = [Key] ∪ non-[DatabaseManaged]; the update assigns the
-    // non-key, non-[DatabaseManaged] columns via `col = VALUES(col)`, falling back to all columns when there is nothing
-    // else to update. An upsert carries the key value from the caller, so even an auto_increment primary key
-    // ([Key]+[DatabaseManaged]) must be inserted (excluding it assigns a fresh value and the duplicate never fires).
     private static void EmitUpsert(SourceBuilder builder, MySqlUpsertModel model)
     {
         if (!model.HasEntityType || (model.EntityParamName is null))
@@ -97,6 +85,8 @@ internal static class MySqlSourceBuilder
             return;
         }
 
+        // 重複キー判定のため、自動採番キーも INSERT に含める。
+        // Include generated keys in the INSERT so duplicate-key detection can match them.
         var columns = model.Columns.Where(static x => x.Flags.IsKey() || !x.Flags.IsDatabaseManaged()).ToList();
         var updates = model.Columns.Where(static x => !x.Flags.IsKey() && !x.Flags.IsDatabaseManaged()).ToList();
         if (updates.Count == 0)

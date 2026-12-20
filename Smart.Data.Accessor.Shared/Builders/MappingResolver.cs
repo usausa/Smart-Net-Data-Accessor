@@ -4,20 +4,18 @@ using Microsoft.CodeAnalysis;
 
 using Smart.Data.Accessor.Shared.Helpers;
 
-// [TypeHandler<TConverter>] のスコープ連鎖(member(property) → method → accessor class → [ExecuteConfig] profile)を解決する。
-// 共有 ConverterScopeHelper を再利用。Builder は結果をそのまま使う(converter 検証はしない)。
-// Resolves the [TypeHandler<TConverter>] scope chain (member (property) → method → accessor class → [ExecuteConfig] profile)
-// reusing the shared ConverterScopeHelper primitives. Builder applies the result as-is (no converter validation).
+// クエリビルダーの列に適用する型ハンドラーを、メンバーからプロファイルまでの優先順位で解決する。
+// Resolves column type handlers for query builders in member-to-profile precedence order.
 internal static class MappingResolver
 {
-    // member スコープは排他(宣言された [TypeHandler] が converter 未解決でも支配)、外側スコープは型キー一致。
-    // The member scope is exclusive (a declared [TypeHandler] governs even when unresolved); the outer scopes are type-keyed.
     public static INamedTypeSymbol? ResolveTypeHandler(
         IPropertySymbol property,
         IMethodSymbol method,
         INamedTypeSymbol container,
         INamedTypeSymbol? profile)
     {
+        // 明示されたメンバー設定を優先し、指定がない場合だけ外側のスコープを型で検索する。
+        // Prefer an explicit member setting; search outer scopes by type only when none is specified.
         foreach (var attribute in property.GetAttributes())
         {
             if (ConverterScopeHelper.TryGetHandlerConverter(attribute, out var memberConverter))

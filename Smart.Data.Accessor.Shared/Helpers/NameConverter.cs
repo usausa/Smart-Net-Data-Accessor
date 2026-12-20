@@ -2,13 +2,8 @@ namespace Smart.Data.Accessor.Shared.Helpers;
 
 using System.Text;
 
-// [Naming] 規約による既定名変換の純関数(コンパイル時にのみ実行。決定的・カルチャ非依存)。snake_case の
-// 語分割は System.Text.Json の JsonNamingPolicy と同じ規則：小文字/数字→大文字の境界で分割、大文字連続の
-// 後に小文字が続く場合は最後の大文字の前で分割、既存アンダースコアは区切りとして維持(変換は冪等)。
-// Pure default-name conversion for the [Naming] convention (runs at compile time only; deterministic and
-// culture-invariant). The snake_case word splitting follows the same rules as System.Text.Json's
-// JsonNamingPolicy: split at a lower/digit -> upper boundary, an uppercase run followed by lowercase splits
-// before its last upper, and existing underscores are kept as separators (the conversion is idempotent).
+// 指定された命名規約に従い、既定のテーブル名や列名をカルチャ非依存で変換する。
+// Converts default table and column names according to naming conventions, independently of culture.
 internal static class NameConverter
 {
     private enum CharCategory
@@ -27,9 +22,6 @@ internal static class NameConverter
         _ => name
     };
 
-    // 識別子は 1 文字 1 文字の Invariant 変換で十分(1 対多のカルチャ特殊対応は不要)。CA1308 も回避できる。
-    // Per-char invariant conversion is sufficient for identifiers (no one-to-many culture special cases needed);
-    // it also avoids CA1308.
     private static string ConvertCase(string name, bool toUpper)
     {
         if (String.IsNullOrEmpty(name))
@@ -52,6 +44,8 @@ internal static class NameConverter
             return name;
         }
 
+        // 既存の区切りを保ち、大文字の連続と小文字の境界を語単位に分ける。
+        // Preserve existing separators and split words at case and acronym boundaries.
         var builder = new StringBuilder(name.Length + 4);
         var previous = CharCategory.Boundary;
         for (var i = 0; i < name.Length; i++)

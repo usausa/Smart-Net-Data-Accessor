@@ -7,8 +7,8 @@ using Smart.Data.Accessor.Shared.Builders;
 
 using SourceGenerateHelper;
 
-// MySQL QueryBuilder ジェネレータ(配線)。走査は共有 ClassScanner、transform は MySqlModelBuilder、出力は共有 SourceOutput＋MySqlSourceBuilder。
-// The MySQL QueryBuilder generator (wiring). Scanning is the shared ClassScanner, the transform is MySqlModelBuilder, output is the shared SourceOutput + MySqlSourceBuilder.
+// MySQL 用クエリビルダー属性を持つアクセサを検出し、SQL 構築用ヘルパーと診断を生成する。
+// Detects accessors with MySQL query builder attributes and generates SQL-building helpers and diagnostics.
 [Generator]
 public sealed class MySqlQueryBuilderGenerator : IIncrementalGenerator
 {

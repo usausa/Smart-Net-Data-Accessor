@@ -7,12 +7,8 @@ using Smart.Data.Accessor.Shared.Builders;
 
 using SourceGenerateHelper;
 
-// 標準(既定)QueryBuilder ジェネレータ(配線)。コアの [Insert]/[Update]/[Delete]/[Count]/[Select]/[SelectSingle]/[Truncate] が
-// 付いたメソッドに {Method}__QueryBuilder ヘルパーを生成する。走査は共有 ClassScanner、transform は StandardModelBuilder、出力は
-// 共有 SourceOutput＋StandardSourceBuilder に委譲する(3 層)。他プロバイダーも同形。
-// The standard (default) QueryBuilder generator (wiring). Emits the {Method}__QueryBuilder helper for methods carrying the
-// core [Insert]/…/[Truncate] attributes. Scanning is the shared ClassScanner, the transform is StandardModelBuilder, output
-// is the shared SourceOutput + StandardSourceBuilder (the 3 layers). Each provider follows the same shape.
+// 標準のクエリビルダー属性を持つアクセサを検出し、SQL 構築用ヘルパーと診断を生成する。
+// Detects accessors with standard query builder attributes and generates SQL-building helpers and diagnostics.
 [Generator]
 public sealed class QueryBuilderGenerator : IIncrementalGenerator
 {

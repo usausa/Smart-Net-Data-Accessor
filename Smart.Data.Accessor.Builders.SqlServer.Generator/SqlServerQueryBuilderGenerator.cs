@@ -7,11 +7,8 @@ using Smart.Data.Accessor.Shared.Builders;
 
 using SourceGenerateHelper;
 
-// SQL Server QueryBuilder ジェネレータ(配線)。[SqlInsert]/…/[SqlTruncate]/[SqlMerge] が付いたメソッドに {Method}__QueryBuilder
-// ヘルパーを生成する(角括弧クォート、OFFSET/FETCH ページング、MERGE/OUTPUT)。走査は共有 ClassScanner、transform は
-// SqlServerModelBuilder、出力は共有 SourceOutput＋SqlServerSourceBuilder に委譲する(3 層)。
-// The SQL Server QueryBuilder generator (wiring). Scanning is the shared ClassScanner, the transform is SqlServerModelBuilder,
-// output is the shared SourceOutput + SqlServerSourceBuilder.
+// SQL Server 用クエリビルダー属性を持つアクセサを検出し、SQL 構築用ヘルパーと診断を生成する。
+// Detects accessors with SQL Server query builder attributes and generates SQL-building helpers and diagnostics.
 [Generator]
 public sealed class SqlServerQueryBuilderGenerator : IIncrementalGenerator
 {

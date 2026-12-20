@@ -7,8 +7,8 @@ using Smart.Data.Accessor.Shared.Builders;
 
 using SourceGenerateHelper;
 
-// PostgreSQL Builder の emit：種別毎の SQL 組み立て(二重引用符、LIMIT/OFFSET、ON CONFLICT、RETURNING)。プリミティブは共有 SqlEmit。
-// Emit for the PostgreSQL builder: per-kind SQL assembly (double-quote quoting, LIMIT/OFFSET, ON CONFLICT, RETURNING). Primitives via the shared SqlEmit.
+// PostgreSQL 用モデルから、PostgreSQL 固有の SQL とパラメータを組み立てるヘルパーを生成する。
+// Generates helpers that assemble PostgreSQL-specific SQL and parameters from query builder models.
 internal static class PostgresSourceBuilder
 {
     public static void EmitMethod(SourceBuilder builder, PostgresMethodModel method)
@@ -231,14 +231,6 @@ internal static class PostgresSourceBuilder
         }
     }
 
-    // INSERT ... ON CONFLICT (key) DO UPDATE SET col = EXCLUDED.col。INSERT 列は「[Key] ∪ 非 [DatabaseManaged]」、
-    // 突合は [Key]、更新は非キー・非 [DatabaseManaged] 列。更新対象が無ければ DO NOTHING。
-    // UPSERT はキー値を呼び出し側が持ち込む操作なので、serial 主キー([Key]+[DatabaseManaged])でも INSERT 列に
-    // 含める(除外すると serial が新値を採番して ON CONFLICT が成立せず、常に INSERT になる)。
-    // Build INSERT ... ON CONFLICT (key) DO UPDATE SET col = EXCLUDED.col. INSERT columns = [Key] ∪ non-[DatabaseManaged];
-    // conflict target = [Key]; updates assign the non-key, non-[DatabaseManaged] columns. DO NOTHING when nothing to update.
-    // An upsert carries the key value from the caller, so even a serial primary key ([Key]+[DatabaseManaged]) must be
-    // inserted (excluding it lets the serial assign a fresh value and ON CONFLICT never fires — always a plain INSERT).
     private static void EmitUpsert(SourceBuilder builder, PostgresUpsertModel model)
     {
         if (!model.HasEntityType || (model.EntityParamName is null))
@@ -246,6 +238,8 @@ internal static class PostgresSourceBuilder
             return;
         }
 
+        // 競合を検出できるよう、自動採番キーも INSERT に含める。
+        // Include generated keys in the INSERT so conflicts can be detected.
         var columns = model.Columns.Where(static x => x.Flags.IsKey() || !x.Flags.IsDatabaseManaged()).ToList();
         var keys = model.Columns.Where(static x => x.Flags.IsKey()).ToList();
         var updates = model.Columns.Where(static x => !x.Flags.IsKey() && !x.Flags.IsDatabaseManaged()).ToList();

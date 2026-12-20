@@ -4,11 +4,8 @@ using Microsoft.CodeAnalysis;
 
 using SourceGenerateHelper;
 
-// 各 provider の QueryBuilder 出力が共有する出力段：メソッドがあれば partial クラスを足場として組み、各メソッドを
-// provider の emitMethod で出力して AddSource する。メソッド本体(kind 分岐＋SQL 組み立て)は各 provider が供給する。Model 型に依存しない。
-// Output stage shared by the providers' QueryBuilder generators: when there is at least one method, scaffold the partial
-// class, emit each method via the provider's emitMethod callback, and AddSource. The per-method body (kind dispatch + SQL
-// assembly) is supplied by each provider. Independent of the model type.
+// 各プロバイダーのクエリビルダーメソッドを partial クラスにまとめ、生成ソースとして登録する。
+// Collects provider query builder methods into a partial class and registers the generated source.
 internal static class SourceOutput
 {
     public static void Emit<TMethod>(
@@ -53,7 +50,8 @@ internal static class SourceOutput
 
         builder.EndScope();
 
-        // Same "global" convention as DataAccessorGenerator: the segment is named, not omitted.
+        // アクセサ本体と同じ生成ファイル名の規約を使う。
+        // Use the same generated-file naming convention as the accessor generator.
         var nsForFile = String.IsNullOrEmpty(ns) ? "global" : ns;
         context.AddSource(
             HintNameBuilder.BuildWithExtension(nsForFile, $".QueryBuilders{providerTag}.g.cs", className),

@@ -1,5 +1,7 @@
 namespace Smart.Data.Accessor.Generator.Sql;
 
+// 2-way SQL を解析用トークンに分割し、SQL の意味を保ちながら空白と通常コメントを整理する。
+// Tokenizes 2-way SQL for parsing, normalizing whitespace and ordinary comments without changing SQL semantics.
 public sealed class SqlTokenizer
 {
     private readonly List<Token> tokens = [];
@@ -36,14 +38,14 @@ public sealed class SqlTokenizer
     // ReSharper disable once MemberCanBePrivate.Global
     public static IReadOnlyList<Token> Normalize(IReadOnlyList<Token> source)
     {
-        // Trim start blank
+        // SQL の前後と括弧周辺の余分な空白を除き、ディレクティブ間の空白も正規化する。
+        // Remove excess whitespace at SQL boundaries and around parentheses, including between directives.
         var start = 0;
         while ((start < source.Count) && (source[start].TokenType == TokenType.Blank))
         {
             start++;
         }
 
-        // End start blank
         var end = source.Count - 1;
         while ((end >= 0) && (source[end].TokenType == TokenType.Blank))
         {
@@ -62,17 +64,14 @@ public sealed class SqlTokenizer
                 var findLast = TryFindLastTokenTypeWithoutComment(list, out var lastToken);
                 if (findLast && (lastToken == TokenType.OpenParenthesis))
                 {
-                    // Last is open
                     skip = true;
                 }
                 else if (findLast && (lastToken == TokenType.Blank))
                 {
-                    // Last is blank
                     skip = true;
                 }
                 else if ((i < end) && (source[i + 1].TokenType == TokenType.CloseParenthesis))
                 {
-                    // Next is close
                     skip = true;
                 }
             }
@@ -116,13 +115,11 @@ public sealed class SqlTokenizer
     {
         if ((source[current] == '\r') && (source[current + 1] == '\n'))
         {
-            // EOL
             blank = true;
             current += 2;
         }
         else if ((source[current] == '-') && (source[current + 1] == '-'))
         {
-            // Line comment
             blank = true;
             current += 2;
 
@@ -145,11 +142,8 @@ public sealed class SqlTokenizer
         }
         else if ((source[current] == '/') && (source[current + 1] == '*'))
         {
-            // Block comment — classify by first non-whitespace marker inside the body:
-            //   '+'                        → query hint, emit Token(Hint, body) inline
-            //   '!' / '@' / '#' / '%'      → 2-way SQL directive, emit Token(Comment, ...)
-            //   anything else (incl. empty) → plain comment, drop the token but set `blank`
-            //                                so adjacent SQL tokens still get separated.
+            // ヒントと 2-way SQL ディレクティブは保持し、通常コメントは前後の区切りだけを残す。
+            // Preserve hints and 2-way SQL directives; replace ordinary comments with a token separator.
             current += 2;
 
             var start = current;
@@ -180,7 +174,6 @@ public sealed class SqlTokenizer
                         return;
                     }
 
-                    // Plain comment: skip the comment, but ensure surrounding tokens stay separated.
                     blank = true;
                     return;
                 }
@@ -200,19 +193,16 @@ public sealed class SqlTokenizer
     {
         if ((source[current] == '\r') || (source[current] == '\n'))
         {
-            // EOL
             blank = true;
             current += 1;
         }
         else if (Char.IsWhiteSpace(source[current]))
         {
-            // Space
             blank = true;
             current += 1;
         }
         else if (source[current] == '\'')
         {
-            // Quote
             var start = current;
             current++;
 
@@ -247,25 +237,21 @@ public sealed class SqlTokenizer
         }
         else if (source[current] == ',')
         {
-            // Comma
             AddToken(new Token(TokenType.Comma, ","));
             current += 1;
         }
         else if (source[current] == '(')
         {
-            // Open
             AddToken(new Token(TokenType.OpenParenthesis, "("));
             current += 1;
         }
         else if (source[current] == ')')
         {
-            // Close
             AddToken(new Token(TokenType.CloseParenthesis, ")"));
             current += 1;
         }
         else
         {
-            // Block
             var start = current;
             current++;
 

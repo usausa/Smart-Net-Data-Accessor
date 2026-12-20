@@ -1,17 +1,19 @@
 namespace Smart.Data.Accessor.Generator.Sql;
 
+// SQL トークン列の余分な空白を除き、後続処理で扱う SQL の形を整える。
+// Normalizes excess whitespace in a SQL token sequence for subsequent processing.
 public static class SqlTokenNormalizer
 {
     public static IReadOnlyList<Token> Normalize(IReadOnlyList<Token> source)
     {
-        // Trim start blank
+        // SQL の前後と括弧周辺の余分な空白を除き、ディレクティブ間の空白も正規化する。
+        // Remove excess whitespace at SQL boundaries and around parentheses, including between directives.
         var start = 0;
         while ((start < source.Count) && (source[start].TokenType == TokenType.Blank))
         {
             start++;
         }
 
-        // End start blank
         var end = source.Count - 1;
         while ((end >= 0) && (source[end].TokenType == TokenType.Blank))
         {
@@ -29,17 +31,14 @@ public static class SqlTokenNormalizer
                 var findLast = TryFindLastTokenTypeWithoutComment(list, out var lastToken);
                 if (findLast && (lastToken == TokenType.OpenParenthesis))
                 {
-                    // Last is open
                     skip = true;
                 }
                 else if (findLast && (lastToken == TokenType.Blank))
                 {
-                    // Last is blank
                     skip = true;
                 }
                 else if ((i < end) && (source[i + 1].TokenType == TokenType.CloseParenthesis))
                 {
-                    // Next is close
                     skip = true;
                 }
             }

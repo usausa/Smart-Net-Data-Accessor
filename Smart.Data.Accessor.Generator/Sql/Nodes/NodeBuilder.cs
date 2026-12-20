@@ -2,6 +2,10 @@ namespace Smart.Data.Accessor.Generator.Sql.Nodes;
 
 using System.Text;
 
+// SQL トークン列を、実行時 SQL と C# コードを生成するためのノード列に変換する。
+// ディレクティブの検証に必要な情報も収集する。
+// Converts SQL tokens into nodes for generating runtime SQL and C# code,
+// collecting information needed to validate directives.
 internal sealed class NodeBuilder
 {
     private readonly IReadOnlyList<Token> tokens;
@@ -23,20 +27,17 @@ internal sealed class NodeBuilder
 
     public IReadOnlyList<string> UnknownPragmas => unknownPragmas;
 
-    // Outcome of the /*% %/ code-block brace-balance check.
     public enum BraceBalance
     {
         Balanced,
-        UnclosedBlock,   // SDA0505: more '{' than '}' across code blocks (a block is never closed)
-        ExtraClose // SDA0506: a '}' appears with no matching '{'
+        UnclosedBlock,   // SDA0505: An opening brace is not closed.
+        ExtraClose // SDA0506: A closing brace has no matching opening brace.
     }
 
-    // Verifies that the C# braces across all /*% %/ code blocks are balanced. The block bodies are
-    // emitted verbatim into the generated method, so an unbalanced brace would otherwise surface as a
-    // confusing C# compile error in generated code. Braces inside string / char literals and //
-    // line comments within a block are ignored.
     public static BraceBalance CheckBraceBalance(IReadOnlyList<NodeBase> nodes)
     {
+        // 埋め込みコードが生成後の C# 構文を壊さないよう、リテラルや行コメントを除いて括弧の対応を調べる。
+        // Check brace balance outside literals and line comments so embedded code does not break generated C# syntax.
         var depth = 0;
         foreach (var node in nodes)
         {
@@ -57,7 +58,7 @@ internal sealed class NodeBuilder
                         i = SkipLiteral(codeText, i, '\'');
                         break;
                     case '/' when (i + 1 < codeText.Length) && (codeText[i + 1] == '/'):
-                        i = codeText.Length;   // line comment: ignore the rest of this block fragment
+                        i = codeText.Length;
                         break;
                     case '{':
                         depth++;
@@ -76,15 +77,13 @@ internal sealed class NodeBuilder
         return depth > 0 ? BraceBalance.UnclosedBlock : BraceBalance.Balanced;
     }
 
-    // Advances past a string ('"') or char ('\'') literal beginning at index i, honouring the '\'
-    // escape. Returns the index of the closing delimiter (the caller's loop increment moves past it).
     private static int SkipLiteral(string text, int i, char delimiter)
     {
         for (var j = i + 1; j < text.Length; j++)
         {
             if (text[j] == '\\')
             {
-                j++;   // skip the escaped character
+                j++;
                 continue;
             }
             if (text[j] == delimiter)
@@ -120,6 +119,8 @@ internal sealed class NodeBuilder
 
     public IReadOnlyList<NodeBase> Build()
     {
+        // SQL 断片と埋め込みディレクティブを分離し、ファイル先頭に出力するプラグマを先にまとめる。
+        // Separate SQL fragments from embedded directives and place file-level pragmas first.
         while (current < tokens.Count)
         {
             var token = tokens[current];
@@ -141,7 +142,6 @@ internal sealed class NodeBuilder
                     sql.Append(token.Value.Trim());
                     break;
                 case TokenType.Hint:
-                    // Query hint flows straight into the output SQL with no whitespace side-effects.
                     sql.Append("/*+ ").Append(token.Value).Append(" */");
                     break;
                 case TokenType.Comment:
@@ -158,11 +158,10 @@ internal sealed class NodeBuilder
         return pragmaNodes.Concat(bodyNodes).ToList();
     }
 
-    // Trim leading/trailing whitespace at the body SQL boundary so a pragma at the
-    // start or end of the source (which is hoisted to a `using` directive) doesn't
-    // leave a stray space in CommandText.
     private void TrimBodyEdges()
     {
+        // プラグマの移動によって実行 SQL の端に余分な空白が残るのを防ぐ。
+        // Avoid leaving extra whitespace at the SQL boundaries after pragmas are moved.
         if ((bodyNodes.Count > 0) && (bodyNodes[0] is SqlNode first))
         {
             var trimmed = first.Sql.TrimStart();
@@ -193,6 +192,7 @@ internal sealed class NodeBuilder
     private void ParseComment(string value)
     {
         // Pragma
+        // プラグマ
         if (value.StartsWith("!helper", StringComparison.Ordinal))
         {
             AddPragmaNode(new UsingNode(true, value[7..].Trim()));
@@ -205,7 +205,7 @@ internal sealed class NodeBuilder
             return;
         }
 
-        // SDA0504: unknown pragma '/*!xxx */'
+        // SDA0504: Unknown pragma.
         if (value.StartsWith("!", StringComparison.Ordinal))
         {
             var pragmaToken = value[1..];
@@ -215,12 +215,14 @@ internal sealed class NodeBuilder
         }
 
         // Code
+        // コード
         if (value.StartsWith("%", StringComparison.Ordinal))
         {
             AddBody(new CodeNode(value[1..].Trim()));
         }
 
         // Raw
+        // SQL の直接埋め込み
         if (value.StartsWith("#", StringComparison.Ordinal))
         {
             SkipToken();
@@ -228,6 +230,7 @@ internal sealed class NodeBuilder
         }
 
         // Parameter
+        // パラメータ
         if (value.StartsWith("@", StringComparison.Ordinal))
         {
             var hasParenthesis = SkipToken();

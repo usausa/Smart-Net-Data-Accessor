@@ -4,19 +4,14 @@ using System.Collections.Immutable;
 
 using Microsoft.CodeAnalysis;
 
-// Shared (linked source) resolution + construction for the standard [TypeMap] / [DbType] /
-// [ExecuteConfig] attributes — used identically by the core and Builder generators so a Builder
-// method honours class+profile [TypeMap], property/parameter [DbType], and [ExecuteConfig] profiles
-// exactly like a core method. Pure symbol→value/Model functions; the equatable Model TypeMapInfo lives
-// here too (a standard-attribute resolution result, not an entity Mapping Model — it carries no
-// generator-specific / Builder-specific shape).
+// アクセサとクエリビルダーで共通する型マッピング属性とプロファイルを解決する。
+// Resolves type-mapping attributes and profiles shared by accessor and query builder generators.
 internal static class MappingAttributeHelper
 {
     private const string TypeMapAttributeName = "Smart.Data.Accessor.Attributes.TypeMapAttribute";
     private const string DbTypeAttributeName = "Smart.Data.Accessor.Attributes.DbTypeAttribute";
     private const string ExecuteConfigAttributeName = "Smart.Data.Accessor.Attributes.ExecuteConfigAttribute";
 
-    // The profile referenced by [ExecuteConfig(typeof(P))] on the accessor (null when absent).
     public static INamedTypeSymbol? ResolveProfile(INamedTypeSymbol container)
     {
         foreach (var attribute in container.GetAttributes())
@@ -31,10 +26,10 @@ internal static class MappingAttributeHelper
         return null;
     }
 
-    // Class + profile [TypeMap] lookup (unwrapped CLR type FQN → TypeMapInfo). Class scope is collected
-    // first so it wins over the profile (first occurrence wins).
     public static Dictionary<string, TypeMapInfo> BuildTypeMapLookup(INamedTypeSymbol container, INamedTypeSymbol? profile)
     {
+        // クラスの型マッピングをプロファイルの既定値より優先する。
+        // Prefer class type mappings over profile defaults.
         var map = new Dictionary<string, TypeMapInfo>(StringComparer.Ordinal);
         CollectTypeMaps(container, map);
         if (profile is not null)
@@ -60,7 +55,7 @@ internal static class MappingAttributeHelper
             var key = ConverterScopeHelper.UnwrapNullable(clrType).ToDisplayString(SymbolDisplayFormat.FullyQualifiedFormat);
             if (map.ContainsKey(key))
             {
-                continue;   // first occurrence wins (class collected before profile)
+                continue;
             }
 
             int? size = null;
@@ -113,17 +108,14 @@ internal static class MappingAttributeHelper
         return null;
     }
 
-    // Looks up the [TypeMap] default for a value type (Nullable<T> falls back to T).
     public static bool TryGetTypeMap(ITypeSymbol type, Dictionary<string, TypeMapInfo> lookup, out TypeMapInfo info)
     {
         var key = ConverterScopeHelper.UnwrapNullable(type).ToDisplayString(SymbolDisplayFormat.FullyQualifiedFormat);
         return lookup.TryGetValue(key, out info);
     }
 
-    // A property-scope [DbType(DbType)] expression (non-generic), or null.
     public static string? ResolvePropertyDbType(IPropertySymbol property) => ResolveDbType(property.GetAttributes());
 
-    // A parameter-scope [DbType(DbType)] expression (non-generic), or null.
     public static string? ResolveParameterDbType(IParameterSymbol parameter) => ResolveDbType(parameter.GetAttributes());
 
     private static string? ResolveDbType(ImmutableArray<AttributeData> attributes)
@@ -142,5 +134,6 @@ internal static class MappingAttributeHelper
     }
 }
 
-// Equatable resolution result of a [TypeMap] entry (shared by both generators).
+// 型マッピングの解決結果を保持する。
+// Holds a resolved type mapping.
 internal readonly record struct TypeMapInfo(string DbTypeExpression, int? Size);

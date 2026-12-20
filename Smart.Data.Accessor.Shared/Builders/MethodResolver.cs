@@ -6,20 +6,14 @@ using Smart.Data.Accessor.Shared.Helpers;
 
 using SourceGenerateHelper;
 
-// 種別・provider に依らない 1 メソッドの解決(テーブル名・値パラメータ・エンティティ列と束縛メタデータ)。種別選択と
-// 種別固有の診断は各 provider の transform に残す。戻り値 MethodResolution は一時 DTO。
-// Provider-/kind-agnostic resolution of one method (table name, value parameters, entity columns + binding metadata).
-// Operation selection and operation-specific diagnostics stay in each provider's transform. The MethodResolution result is a transient DTO.
+// クエリビルダーが共通して使うテーブル名、引数、エンティティ列とその束縛情報を解決する。
+// Resolves table names, arguments, entity columns, and binding metadata shared by query builders.
 internal static class MethodResolver
 {
     private const string NameAttributeName = "Smart.Data.Accessor.Attributes.NameAttribute";
     private const string LimitAttributeName = "Smart.Data.Accessor.Attributes.LimitAttribute";
     private const string OffsetAttributeName = "Smart.Data.Accessor.Attributes.OffsetAttribute";
 
-    // 属性からエンティティ型 / Table 名を取り、テーブル名・値パラメータ・エンティティ列を解決する。テーブル名を決められなければ SDA1003 を出して null を返す。
-    // テーブル名は Table= → エンティティクラスの [Name] → エンティティ型名の順。型名と列名・パラメータ列名の既定には [Naming] 規約が適用される(Table= / [Name] の明示は常に優先)。
-    // Read the entity type / Table name from the attribute and resolve the table name, value parameters and entity columns. Returns null (after raising SDA1003) when the table cannot be determined.
-    // The table name is resolved as Table= → class-level [Name] on the entity → entity type name. The [Naming] convention applies to the type name and the default column / parameter column names (an explicit Table= / [Name] always wins).
     public static MethodResolution? Resolve(
         in ClassScan scan,
         IMethodSymbol method,
@@ -28,6 +22,8 @@ internal static class MethodResolver
         List<DiagnosticInfo> diagnostics,
         LocationInfo? location)
     {
+        // 明示されたテーブル名を優先し、未指定ならエンティティと命名規約から決定する。
+        // Prefer an explicit table name, otherwise derive it from the entity and naming convention.
         var entityType = attribute.ConstructorArguments.Length > 0
             ? attribute.ConstructorArguments[0].Value as INamedTypeSymbol
             : null;
@@ -41,27 +37,25 @@ internal static class MethodResolver
         }
 
         var tableName = table ?? (entityType is null ? null : (EntityTableName(entityType) ?? NameConverter.Convert(entityType.Name, naming)));
+        // SDA1003: A table name must be specified or derived from the entity.
+        // SDA1003: テーブル名の指定またはエンティティからの導出が必要。
         if (tableName is null)
         {
             diagnostics.Add(new DiagnosticInfo(BuilderDiagnostics.MissingTable, location, method.Name));
             return null;
         }
 
-        // in 引数 scan はラムダで捕捉できないため、必要なメンバをローカルへ退避する。
-        // The `in` parameter `scan` cannot be captured by a lambda, so copy the members it needs into locals.
         var typeMaps = scan.TypeMaps;
         var container = scan.Container;
         var profile = scan.Profile;
 
-        // 値パラメータ＝メソッド引数から DbConnection / DbTransaction / CancellationToken を除いたもの。各々の束縛メタデータを解決する。
-        // Value parameters = method parameters excluding DbConnection / DbTransaction / CancellationToken; resolve each one's binding metadata.
+        // 接続やキャンセル用の引数を除き、値パラメータとエンティティ列の束縛を構築する。
+        // Exclude connection and cancellation arguments, then build value-parameter and entity-column bindings.
         var valueParamSymbols = method.Parameters
             .Where(x => (x.Type.ToDisplayString() != WellKnownTypeNames.CancellationToken) && !x.Type.InheritsFrom(WellKnownTypeNames.DbConnection) && !x.Type.InheritsFrom(WellKnownTypeNames.DbTransaction))
             .ToList();
         var valueParams = valueParamSymbols.Select(x => ResolveValueParam(x, typeMaps, naming)).ToArray();
 
-        // エンティティ実体は、ページング属性が付かず型が EntityType に一致する最初の値パラメータ。
-        // The entity instance is the first non-paging value parameter whose type matches EntityType.
         var entityParam = entityType is null
             ? null
             : valueParamSymbols.FirstOrDefault(x =>
@@ -70,8 +64,6 @@ internal static class MethodResolver
                 SymbolEqualityComparer.Default.Equals(x.Type, entityType));
         var hasEntityType = entityType is not null;
 
-        // エンティティ型がある場合はその列(プロパティ)を列挙し、各列の束縛メタデータを解決する。
-        // When an entity type is present, enumerate its columns (properties) and resolve each column's binding metadata.
         var entityColumns = entityType is null
             ? Enumerable.Empty<EntityColumn>()
             : ReadEntityColumns(entityType, naming);
@@ -89,8 +81,6 @@ internal static class MethodResolver
             new EquatableArray<ParameterBinding>(valueParams));
     }
 
-    // メソッドの値パラメータの束縛メタデータ([DbType] / [TypeMap] / enum。値パラメータに converter は付かない)を解決する。
-    // Resolve a method value parameter's binding metadata ([DbType] / [TypeMap] / enum; no converter on value parameters).
     private static ParameterBinding ResolveValueParam(IParameterSymbol parameter, Dictionary<string, TypeMapInfo> typeMaps, NamingConvention naming)
     {
         var typeName = parameter.Type.ToDisplayString(SymbolDisplayFormat.FullyQualifiedFormat);
@@ -127,8 +117,6 @@ internal static class MethodResolver
             flags);
     }
 
-    // エンティティ列の束縛メタデータ(converter / DbType / enum / null 許容)を解決する。
-    // Resolve an entity column's binding metadata (converter / DbType / enum / nullability).
     private static ColumnBinding ResolveColumn(
         EntityColumn column,
         IMethodSymbol method,

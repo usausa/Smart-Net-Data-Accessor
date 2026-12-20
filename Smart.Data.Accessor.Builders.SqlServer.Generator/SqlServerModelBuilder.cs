@@ -7,10 +7,8 @@ using Smart.Data.Accessor.Shared.Builders;
 
 using SourceGenerateHelper;
 
-// SQL Server Builder の transform。共有 ClassScanner で走査し MethodResolver で解決、属性名→生成デリゲートの対応表で per-kind Model を
-// 構築する(Operation enum は持たない)。SqlServer 固有の OUTPUT 列読み取りと種別固有の診断はここで行う。
-// Transform for the SQL Server builder. Scans via the shared ClassScanner and resolves via MethodResolver, then builds the
-// per-kind model through an attribute-name → build-delegate table (no Operation enum). SqlServer-specific OUTPUT column reading and kind diagnostics happen here.
+// SQL Server 用クエリビルダーの対象メソッドを解析し、OUTPUT を含む操作別モデルと診断を作る。
+// Analyzes SQL Server query builder methods and creates operation-specific models, including OUTPUT, and diagnostics.
 internal static class SqlServerModelBuilder
 {
     private const string Ns = "Smart.Data.Accessor.Attributes.Sql";

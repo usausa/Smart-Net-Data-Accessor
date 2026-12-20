@@ -7,8 +7,8 @@ using Smart.Data.Accessor.Shared.Builders;
 
 using SourceGenerateHelper;
 
-// PostgreSQL QueryBuilder ジェネレータ(配線)。走査は共有 ClassScanner、transform は PostgresModelBuilder、出力は共有 SourceOutput＋PostgresSourceBuilder。
-// The PostgreSQL QueryBuilder generator (wiring). Scanning is the shared ClassScanner, the transform is PostgresModelBuilder, output is the shared SourceOutput + PostgresSourceBuilder.
+// PostgreSQL 用クエリビルダー属性を持つアクセサを検出し、SQL 構築用ヘルパーと診断を生成する。
+// Detects accessors with PostgreSQL query builder attributes and generates SQL-building helpers and diagnostics.
 [Generator]
 public sealed class PostgresQueryBuilderGenerator : IIncrementalGenerator
 {

@@ -1,9 +1,7 @@
 namespace Smart.Data.Accessor.Shared.Builders;
 
-// エンティティ列の束縛メタデータ(FAWMN transform で解決)。各 provider Model にメンバとして内包される equatable DTO。単なる入れ物。
-// 列・プロパティ名 ＋ 束縛メタデータ(converter / DbType / enum)＋ オプションフラグ(Key / DatabaseManaged)。
-// Entity-column binding metadata resolved in the FAWMN transform; an equatable DTO embedded as a member of each provider
-// model (a plain container). Column/property names + binding metadata (converter / DbType / enum) + option flags (Key / DatabaseManaged).
+// エンティティ列から SQL パラメータへの束縛に必要な設定を保持する。
+// Holds settings needed to bind an entity column to a SQL parameter.
 internal sealed record ColumnBinding(
     string ColumnName,
     string PropertyName,
@@ -14,8 +12,8 @@ internal sealed record ColumnBinding(
     int? Size,
     ColumnFlags Flags);
 
-// converter 型とその IValueConverter<TDb, TClr> 型引数 FQN(ExecuteHelper.AddInParameter<TConverter, TDb, TClr> の 3 型引数)。
-// The converter type plus its IValueConverter<TDb, TClr> type-argument FQNs (the three type arguments of ExecuteHelper.AddInParameter<TConverter, TDb, TClr>).
+// 列値の変換器と、その DB 側・CLR 側の型を保持する。
+// Holds a column converter and its database and CLR types.
 internal sealed record ConverterBinding(
     string ConverterTypeFullName,
     string DbTypeFullName,

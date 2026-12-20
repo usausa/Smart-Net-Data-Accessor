@@ -7,16 +7,13 @@ using Smart.Data.Accessor.Generator.Models;
 
 using SourceGenerateHelper;
 
+// アクセサ登録用 partial メソッドの宣言を検証し、登録対象と実装に必要な情報をモデル化する。
+// Validates partial accessor-registration declarations and models their targets and implementation details.
 internal static class RegistrationModelBuilder
 {
     internal const string DataAccessorRegistrationAttributeName = "Smart.Data.Accessor.Attributes.DataAccessorRegistrationAttribute";
     private const string ServiceCollectionName = "global::Microsoft.Extensions.DependencyInjection.IServiceCollection";
 
-    // transform 段：[DataAccessorRegistration] メソッドの宣言を検証し、symbol だけから等価な Model を作る。
-    // 引数型の IServiceCollection は表示名で比較するだけなので Compilation を参照しない(キャッシュ境界を保つ)。
-    // Transform stage: validate the [DataAccessorRegistration] declaration and build an equatable model from the
-    // symbol alone. IServiceCollection is matched by display name, so no Compilation lookup is needed (the cache
-    // boundary stays intact).
     internal static Result<RegistrationMethodModel> BuildMethodResult(GeneratorAttributeSyntaxContext context)
     {
         var diagnostics = new List<DiagnosticInfo>();
@@ -50,8 +47,8 @@ internal static class RegistrationModelBuilder
             return new Result<RegistrationMethodModel>(fallback!, new EquatableArray<DiagnosticInfo>(diagnostics));
         }
 
-        // Namespace 未指定(または空)の属性が 1 つでもあれば全件。それ以外は Namespace の和集合。
-        // Any attribute without a Namespace (or an empty one) selects every accessor; otherwise the filters union.
+        // 登録対象は指定された名前空間の和集合とし、未指定があれば全件とする。
+        // Register the union of specified namespaces, or all accessors if any namespace is unspecified.
         var registerAll = false;
         var filters = new List<string>();
         foreach (var attribute in context.Attributes)
@@ -87,12 +84,6 @@ internal static class RegistrationModelBuilder
         return new Result<RegistrationMethodModel>(model, new EquatableArray<DiagnosticInfo>(diagnostics));
     }
 
-    // 生成する実装部は宣言を写した `static partial IServiceCollection M(this IServiceCollection services)` なので、
-    // 宣言がその形(static partial 拡張メソッド・引数 1 つ・戻り値も IServiceCollection(null 許容の注釈は問わない)・
-    // 非ジェネリック・file ローカルでないトップレベル型のメンバ・実装部なし)であることを要求する。
-    // The generated implementation copies the declaration `static partial IServiceCollection M(this IServiceCollection services)`,
-    // so the declaration must have that shape (static partial extension, one parameter, IServiceCollection return (with or
-    // without the nullable annotation), non-generic, member of a top-level type that is not file-local, no implementation part yet).
     private static bool IsValidDefinition(IMethodSymbol symbol) =>
         symbol.IsStatic &&
         symbol.IsPartialDefinition &&

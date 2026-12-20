@@ -18,6 +18,10 @@ using Smart.Data.Accessor.Shared.Helpers;
 
 using SourceGenerateHelper;
 
+// アクセサ宣言を検証して生成用モデルを構築し、SQL と参照の解決結果を統合する。
+// 各段階で検出した問題は診断として保持し、生成可能なメソッドを後段へ渡す。
+// Validates accessor declarations, builds generation models, and incorporates resolved SQL and references.
+// Retains diagnostics from each stage and passes generatable methods to subsequent stages.
 internal static class AccessorModelBuilder
 {
     internal const string DataAccessorAttributeName = "Smart.Data.Accessor.Attributes.DataAccessorAttribute";
@@ -33,8 +37,8 @@ internal static class AccessorModelBuilder
     private const string IgnoreAttributeName = "Smart.Data.Accessor.Attributes.IgnoreAttribute";
     private const string NotNullColumnAttributeName = "Smart.Data.Accessor.Attributes.NotNullColumnAttribute";
     private const string DbTypeAttributeName = "Smart.Data.Accessor.Attributes.DbTypeAttribute";
-    // ジェネリックな元定義は Roslyn の ToDisplayString() で "Smart.Data.Accessor.Attributes.DbTypeAttribute<TEnum>" と表現される。
-    // Roslyn renders the generic original definition as "Smart.Data.Accessor.Attributes.DbTypeAttribute<TEnum>" via ToDisplayString().
+    // Roslyn のジェネリック型の元定義の表示名に合わせる。
+    // Match Roslyn's display name for the original generic type definition.
     private const string DbTypeGenericAttributeName = "Smart.Data.Accessor.Attributes.DbTypeAttribute<TEnum>";
     private const string SqlSizeAttributeName = "Smart.Data.Accessor.Attributes.SqlSizeAttribute";
     private const string AnsiStringAttributeName = "Smart.Data.Accessor.Attributes.AnsiStringAttribute";
@@ -50,15 +54,9 @@ internal static class AccessorModelBuilder
     private const string AccessorProfileAttributeName = "Smart.Data.Accessor.Attributes.AccessorProfileAttribute";
     private const string QueryBuilderAttributeName = "Smart.Data.Accessor.Attributes.QueryBuilderAttribute";
     private const string QueryBuilderMethodSuffix = "__QueryBuilder";
-    // .sql ファイル名では省略できるメソッド名の末尾。
-    // The method-name suffix that may be omitted in a .sql file name.
     private const string AsyncMethodSuffix = "Async";
     private const char DefaultBindMarker = '@';
 
-    // transform 段(symbol ステージ)：クラスレベルの検証と、symbol だけからの Model 構築を行う。等価な Result<AccessorModel> を
-    // 返すので、パイプラインは symbol が変わった時のみ再計算する(それ以外はキャッシュ)。
-    // Transform stage (symbol stage): class-level validation + a symbol-only model build. Returns an equatable
-    // Result<AccessorModel> so the pipeline recomputes only on symbol changes (otherwise it caches).
     internal static Result<AccessorModel> BuildClassResult(GeneratorAttributeSyntaxContext context)
     {
         var diagnostics = new List<DiagnosticInfo>();
@@ -96,8 +94,8 @@ internal static class AccessorModelBuilder
     private static (Dictionary<string, string> SqlMap, HashSet<string> Collided) BuildSqlMap(
         ImmutableArray<(string Path, string Text)> sqlFiles)
     {
-        // SDA0401: 同じ {Class}.{Method} キーに解決される .sql が複数あると衝突する。
-        // SDA0401: multiple .sql files resolving to the same {Class}.{Method} key collide.
+        // SDA0401: SQL files sharing a key are reported as collisions in the resolution stage.
+        // SDA0401: 同じキーを持つ SQL ファイルは後段で衝突として診断する。
         var sqlMap = new Dictionary<string, string>(StringComparer.Ordinal);
         var collidedKeys = new HashSet<string>(StringComparer.Ordinal);
         foreach (var entry in sqlFiles)
@@ -114,31 +112,25 @@ internal static class AccessorModelBuilder
         return (sqlMap, collidedKeys);
     }
 
-    // メソッドに対応する .sql の完全一致キー({Class}.{Method}、[MethodName] があればそのエイリアス)。
-    // The exact .sql key for a method ({Class}.{Method}, or the [MethodName] alias when present).
     private static string MakeSqlKey(string className, MethodModel method) =>
         $"{className}.{method.SqlAlias ?? method.Name}";
 
-    // .sql の解決キーを決める。完全一致({Class}.{Method}.sql)が最優先で、そのファイルが無い場合に限り
-    // メソッド名末尾の Async を省いたキーへフォールバックする(QueryAsync() が {Class}.Query.sql を使える)。
-    // どちらも無ければ完全一致キーを返す(SDA0406 のメッセージが宣言どおりのメソッド名になる)。
-    // Resolve the .sql key. The exact {Class}.{Method}.sql wins; only when no such file exists does it fall back
-    // to the key with the method's trailing "Async" omitted (so QueryAsync() can use {Class}.Query.sql). When
-    // neither exists the exact key is returned, so the SDA0406 message names the method as declared.
     private static (string Key, bool IsFallback) ResolveSqlKey(
         Dictionary<string, string> sqlMap,
         HashSet<string> collidedKeys,
         string className,
         MethodModel method)
     {
+        // 完全一致を優先し、ファイルがなければ Async を省いた名前を試す。
+        // どちらもなければ診断で宣言名を示すため完全一致のキーを返す。
+        // Prefer an exact match, then try omitting Async if no file exists.
+        // If neither exists, retain the exact key so diagnostics refer to the declared name.
         var exactKey = MakeSqlKey(className, method);
         if (sqlMap.ContainsKey(exactKey) || collidedKeys.Contains(exactKey))
         {
             return (exactKey, false);
         }
 
-        // メソッド名が "Async" そのものの場合は空名になるので省略しない。
-        // A method named exactly "Async" would trim to an empty name, so it is left alone.
         var name = method.SqlAlias ?? method.Name;
         if ((name.Length <= AsyncMethodSuffix.Length) ||
             !name.EndsWith(AsyncMethodSuffix, StringComparison.Ordinal))
@@ -152,12 +144,6 @@ internal static class AccessorModelBuilder
             : (exactKey, false);
     }
 
-    // SQL ステージ：各メソッドの .sql を解決し、SQL ファイル衝突診断(SDA0401 / SDA0403 / SDA0404 / SDA0405 / SqlNotFound)を出し、
-    // 2-way SQL を解析してメソッドの emit フィールドへ格納し(SQL エラー時はそのメソッドを落とす)、SDA0016 の SQL 側を評価し、
-    // 検証用に /*!using*/ ディレクティブを集める。Compilation 非依存なのでキャッシュ可能。
-    // SQL stage: resolve each method's .sql file, apply SQL-file conflict diagnostics (SDA0401 / SDA0403 / SDA0404 /
-    // SDA0405 / SqlNotFound), parse 2-way SQL into the method's emit fields (dropping a method on SQL errors), evaluate
-    // SDA0016's SQL half, and gather /*!using*/ directives to validate. Compilation-free, so cacheable.
     internal static Result<AccessorModel> CompleteModel(
         Result<AccessorModel> result,
         ImmutableArray<(string Path, string Text)> sqlFiles,
@@ -169,17 +155,17 @@ internal static class AccessorModelBuilder
             return new Result<AccessorModel>(null!, new EquatableArray<DiagnosticInfo>(diagnostics));
         }
 
+        // SQL ファイルと各メソッドの完全一致キーを把握し、フォールバック先の所有者を判別する。
+        // Index SQL files and exact method keys to identify the owner of each fallback file.
         var (sqlMap, collidedKeys) = BuildSqlMap(sqlFiles);
-        // クラス内のメソッドが完全一致で持つキーの集合。Async 省略名のフォールバックで拾ったファイルが
-        // 実は別メソッドのものだった場合に、それを自分のファイルと誤認しないために使う。
-        // Keys owned by an exact method-name match in this class. Used so a file reached through the
-        // Async-trimmed fallback is not mistaken for this method's own file when it belongs to another method.
         var ownedKeys = new HashSet<string>(StringComparer.Ordinal);
         foreach (var method in model.Methods)
         {
             ownedKeys.Add(MakeSqlKey(model.ClassName, method));
         }
 
+        // SQL ソースの競合や欠落を診断し、有効なメソッドの SQL を生成用モデルに取り込む。
+        // Diagnose conflicting or missing SQL sources and incorporate valid SQL into the generation model.
         var keptMethods = new List<MethodModel>();
         var fallbacks = new List<string>(model.FallbackSignatures);
         foreach (var method in model.Methods)
@@ -189,10 +175,8 @@ internal static class AccessorModelBuilder
             var isProcedure = method.ProcedureName is not null;
             var isDirectSql = method.SqlSource == SqlSource.DirectSql;
             var (sqlKey, isFallbackKey) = ResolveSqlKey(sqlMap, collidedKeys, model.ClassName, method);
-            // Async 省略名で拾ったキーが同クラスの別メソッドの完全一致キーなら、その .sql は持ち主のもの。
-            // 共有はできる(下の解決で使う)が、ファイル併存の診断は持ち主のメソッド側だけが報告する。
-            // When the Async-trimmed key is another method's exact key, that .sql belongs to its owner. It can
-            // still be shared (the resolution below uses it), but only the owner reports file-coexistence issues.
+            // 別メソッドのファイルは共有できるが、ファイル併存の診断は所有者側だけで報告する。
+            // A file owned by another method can be shared, but only its owner reports coexistence diagnostics.
             var ownedByOther = isFallbackKey && ownedKeys.Contains(sqlKey);
             var hasOwnSqlFile = !ownedByOther && sqlMap.ContainsKey(sqlKey);
 
@@ -205,10 +189,8 @@ internal static class AccessorModelBuilder
 
             if (method.InlineSqlText is not null)
             {
-                // SDA0402: [Sql] は対応する .sql を持ってはならない(ファイルが黙って無視され食い違う罠を防ぐ)。
-                // 2-way SQL の解析自体は transform 段で完了している(SDA05xx をリテラル内位置で報告するため)。
-                // SDA0402: [Sql] must not have a corresponding .sql file (prevents the file silently diverging unused).
-                // The 2-way SQL parse itself already ran in the transform stage (so SDA05xx report in-literal positions).
+                // SDA0402: Inline SQL cannot coexist with a corresponding SQL file.
+                // SDA0402: インライン SQL と対応する SQL ファイルは併用できない。
                 if (hasOwnSqlFile)
                 {
                     diagnostics.Add(new DiagnosticInfo(Diagnostics.SqlHasSqlFile, method.Location, method.Name, sqlKey + ".sql"));
@@ -221,8 +203,8 @@ internal static class AccessorModelBuilder
 
             if (isDirectSql)
             {
-                // SDA0403: [DirectSql] は対応する .sql を持ってはならない。
-                // SDA0403: [DirectSql] must not have a corresponding .sql file.
+                // SDA0403: Direct SQL cannot coexist with a corresponding SQL file.
+                // SDA0403: 直接指定 SQL と対応する SQL ファイルは併用できない。
                 if (hasOwnSqlFile)
                 {
                     diagnostics.Add(new DiagnosticInfo(Diagnostics.DirectSqlHasSqlFile, method.Location, method.Name, sqlKey + ".sql"));
@@ -235,8 +217,8 @@ internal static class AccessorModelBuilder
 
             if (isBuilder || isProcedure)
             {
-                // SDA0404 / SDA0405: Builder / Procedure は .sql を持ってはならない。
-                // SDA0404 / SDA0405: a Builder / Procedure must not have a corresponding .sql file.
+                // SDA0404 / SDA0405: Builders and procedures cannot have a corresponding SQL file.
+                // SDA0404 / SDA0405: ビルダーとストアドプロシージャは対応する SQL ファイルを持てない。
                 if (hasOwnSqlFile)
                 {
                     diagnostics.Add(new DiagnosticInfo(
@@ -248,12 +230,12 @@ internal static class AccessorModelBuilder
                     continue;
                 }
 
-                // .sql を持たない Builder / Procedure — そのまま維持する。
-                // Builder / Procedure without a .sql file — keep as-is.
                 keptMethods.Add(method);
                 continue;
             }
 
+            // SDA0406: A file-based method requires a matching SQL file.
+            // SDA0406: ファイル方式のメソッドには対応する SQL ファイルが必要。
             if (!sqlMap.TryGetValue(sqlKey, out var sql))
             {
                 diagnostics.Add(new DiagnosticInfo(Diagnostics.SqlNotFound, method.Location, method.Name, sqlKey + ".sql"));
@@ -275,8 +257,8 @@ internal static class AccessorModelBuilder
             });
         }
 
-        // SDA0016 (Info): [Inject] がコード(transform で算出)でも SQL でも参照されていない。
-        // SDA0016 (Info): an [Inject] referenced neither in code (computed in the transform) nor in SQL.
+        // SDA0016: Diagnose injected dependencies unused by both code and SQL.
+        // SDA0016: コードと SQL の両方で使われていない注入依存を診断する。
         var sqlKeyPrefix = model.ClassName + ".";
         foreach (var inject in model.Injects)
         {
@@ -316,13 +298,10 @@ internal static class AccessorModelBuilder
         return null;
     }
 
-    // SDA0005: [Naming] が未定義の NamingConvention 値を持つ(None 扱いで続行)。属性の適用箇所を位置として報告する。
-    // Builder Generator との二重報告を避けるため、検証はコア Generator だけが行う(NamingAttributeHelper 参照)。
-    // SDA0005: [Naming] carries an undefined NamingConvention value (treated as None). Reported at the attribute
-    // application site. Only the core generator validates this so the builder generators do not double-report
-    // (see NamingAttributeHelper).
     private static void ReportInvalidNamingValue(List<DiagnosticInfo> diagnostics, ImmutableArray<AttributeData> attributes)
     {
+        // SDA0005: Report invalid naming values once, at the attribute.
+        // SDA0005: 無効な命名規則を属性の位置に一度だけ報告する。
         if (NamingAttributeHelper.FindInvalid(attributes, out var value) is { } attribute)
         {
             diagnostics.Add(new DiagnosticInfo(
@@ -346,6 +325,8 @@ internal static class AccessorModelBuilder
         INamedTypeSymbol classSymbol,
         Compilation compilation)
     {
+        // クラスとアセンブリから共通の命名・束縛設定を解決し、プロファイルを含めて検証する。
+        // Resolve shared naming and binding settings from the class and assembly, validating the profile settings.
         var assemblyAttributes = classSymbol.ContainingAssembly is { } asm
             ? asm.GetAttributes()
             : [];
@@ -353,27 +334,20 @@ internal static class AccessorModelBuilder
         var assemblyMarker = ResolveBindMarker(assemblyAttributes);
         var classMarker = ResolveBindMarker(classAttributes) ?? assemblyMarker;
 
-        // [Naming] は class → assembly の順で解決する(method スコープは後段。未定義値は SDA0005 を報告して None 扱い)。
-        // [Naming] resolves class → assembly (the method scope comes later; an undefined value reports SDA0005 and degrades to None).
         ReportInvalidNamingValue(diagnostics, assemblyAttributes);
         ReportInvalidNamingValue(diagnostics, classAttributes);
         var classNaming = NamingAttributeHelper.Resolve(classAttributes) ?? NamingAttributeHelper.Resolve(assemblyAttributes);
 
-        // [ExecuteConfig(typeof(P))] は P の [TypeHandler] 宣言を converter 解決の最下位スコープにする。ここで解決する
-        // (検証は後段で報告。SDA0009 / SDA0010 参照)。
-        // [ExecuteConfig(typeof(P))] makes P's [TypeHandler] declarations the lowest converter-resolution scope. Resolved
-        // here (validation is reported later; see SDA0009 / SDA0010).
         var profileSymbol = MappingAttributeHelper.ResolveProfile(classSymbol);
 
-        // class / profile スコープの [TypeMap] は、マップ対象 CLR 型のパラメータに既定の DbType(＋ Size)を与える。class スコープが profile より優先。
-        // Class- and profile-scoped [TypeMap] supply a default DbType (+ Size) for parameters of the mapped CLR type;
-        // class scope takes precedence over the profile.
         var typeMaps = MappingAttributeHelper.BuildTypeMapLookup(classSymbol, profileSymbol);
         foreach (var (attribute, value) in MappingAttributeHelper.FindUndefinedTypeMaps(classSymbol, profileSymbol))
         {
             ReportUndefinedEnumValue(diagnostics, attribute, "TypeMap", value, classSymbol.Locations.FirstOrDefault());
         }
 
+        // データメソッドの宣言と属性を検証し、実装に必要なモデルを構築する。
+        // Validate data method declarations and attributes, building models for implementation.
         var methods = new List<MethodModel>();
         var handled = new HashSet<IMethodSymbol>(SymbolEqualityComparer.Default);
         var seenMethodNames = new Dictionary<string, string>(StringComparer.Ordinal);
@@ -386,11 +360,8 @@ internal static class AccessorModelBuilder
 
             if (!member.IsPartialDefinition)
             {
-                // SDA0101: データメソッド属性([Execute] / [Query] / [ExecuteScalar] / [ExecuteReader] / [DirectSql] / [Procedure])が
-                // 付いたメソッドは、Generator が実装を供給できるよう partial 宣言が必須。こうした属性の無い通常ヘルパーは意図的に無視する。
-                // SDA0101: a method carrying a data-method attribute ([Execute] / [Query] / [ExecuteScalar] / [ExecuteReader]
-                // / [DirectSql] / [Procedure]) must be declared `partial` so the Generator can supply the implementation.
-                // Plain helper methods without such an attribute are intentionally ignored.
+                // SDA0101: Data methods must be partial; ordinary helpers are ignored.
+                // SDA0101: データメソッドには partial が必要で、通常のヘルパーは対象外。
                 if (HasDataMethodAttribute(member))
                 {
                     diagnostics.Add(new DiagnosticInfo(
@@ -401,8 +372,8 @@ internal static class AccessorModelBuilder
                 continue;
             }
 
-            // SDA0102: この宣言に対するユーザー実装済みの partial が既に存在する。
-            // SDA0102: a user-written partial implementation already exists for this declaration.
+            // SDA0102: An implementation already exists.
+            // SDA0102: 実装が既に存在する。
             if (member.PartialImplementationPart is not null)
             {
                 diagnostics.Add(new DiagnosticInfo(
@@ -421,8 +392,6 @@ internal static class AccessorModelBuilder
             ExpressionSyntax? inlineSqlArgument = null;
             int? readerBehavior = null;
             var isDirectSql = false;
-            // SDA0105: 実行種別属性(A 群)は排他なので出現回数を数える。
-            // SDA0105: execution-kind attributes (A-group) are mutually exclusive; count occurrences.
             var executionKindCount = 0;
             foreach (var attribute in member.GetAttributes())
             {
@@ -453,10 +422,6 @@ internal static class AccessorModelBuilder
                 }
                 else if (IsQueryBuilderAttribute(attribute.AttributeClass))
                 {
-                    // QueryBuilder 派生属性([Insert]/[Update]/…)は、SQL を Builders.Generator の {Method}__QueryBuilder が組むことを意味する。
-                    // コア Generator は規約から導いたヘルパー名だけを必要とする。
-                    // A QueryBuilder-derived attribute ([Insert]/[Update]/...) means the SQL is built by Builders.Generator's
-                    // {Method}__QueryBuilder; the core generator only needs the convention-derived helper name.
                     builder = member.Name + QueryBuilderMethodSuffix;
                 }
                 else if ((fullName == MethodNameAttributeName) &&
@@ -465,8 +430,8 @@ internal static class AccessorModelBuilder
                     !String.IsNullOrEmpty(aliasValue))
                 {
                     sqlAlias = aliasValue;
-                    // SDA0103: 同一クラス内で [MethodName("X")] が重複している。
-                    // SDA0103: [MethodName("X")] is duplicated within the same class.
+                    // SDA0103: SQL aliases must be unique within the class.
+                    // SDA0103: SQL の別名はクラス内で一意にする。
                     if (seenMethodNames.ContainsKey(aliasValue))
                     {
                         diagnostics.Add(new DiagnosticInfo(
@@ -485,8 +450,8 @@ internal static class AccessorModelBuilder
                     (attribute.ConstructorArguments[0].Value is string procName))
                 {
                     procedureName = procName;
-                    // SDA0110: [Procedure("")] 手続き名が空 → 警告。
-                    // SDA0110: [Procedure("")] empty stored procedure name -> warning.
+                    // SDA0110: Warn when the procedure name is empty.
+                    // SDA0110: プロシージャ名が空の場合は警告する。
                     if (String.IsNullOrEmpty(procName))
                     {
                         diagnostics.Add(new DiagnosticInfo(
@@ -499,19 +464,15 @@ internal static class AccessorModelBuilder
                     (attribute.ConstructorArguments.Length > 0) &&
                     (attribute.ConstructorArguments[0].Value is string sqlText))
                 {
-                    // [Sql]: インライン 2-way SQL。テキストは .sql ファイルと同じパイプラインで処理する。
-                    // 診断位置には属性の第 1 引数(SQL リテラル)を捕捉し、SQL 解析エラー(SDA05xx)が
-                    // メソッド宣言ではなく SQL 記述箇所を指すようにする。
-                    // [Sql]: inline 2-way SQL, processed by the same pipeline as a .sql file. Capture the
-                    // attribute's first argument (the SQL literal) as the location so SQL-parse diagnostics
-                    // (SDA05xx) point at the SQL text instead of the method declaration.
+                    // Associate inline SQL diagnostics with the source literal.
+                    // インライン SQL の診断を記述位置に対応付ける。
                     inlineSql = sqlText;
                     var attributeSyntax = attribute.ApplicationSyntaxReference?.GetSyntax() as AttributeSyntax;
                     inlineSqlArgument = attributeSyntax?.ArgumentList?.Arguments.FirstOrDefault()?.Expression;
                     var argumentLocation = attributeSyntax?.ArgumentList?.Arguments.FirstOrDefault()?.GetLocation();
                     inlineSqlLocation = argumentLocation is not null ? LocationInfo.CreateFrom(argumentLocation) : null;
-                    // SDA0111: [Sql("")] テキストが空 → 警告。
-                    // SDA0111: [Sql("")] empty SQL text -> warning.
+                    // SDA0111: Warn when inline SQL is empty.
+                    // SDA0111: インライン SQL が空の場合は警告する。
                     if (String.IsNullOrEmpty(sqlText))
                     {
                         diagnostics.Add(new DiagnosticInfo(
@@ -535,15 +496,10 @@ internal static class AccessorModelBuilder
                 }
             }
 
-            // SDA0104: B 群(コマンドソース)属性があるのに A 群(実行種別)属性が無い。実行種別は「この partial
-            // メソッドに実装を生成する」というマーカーであり必須。ソース属性は実行種別を既定しない
-            // (旧仕様の [Procedure]/[DirectSql] → Execute 既定は撤回。DirectSql×Query 等の直交組み合わせは
-            // 明示併用でのみ成立する)。A 群も B 群も無いメソッドは生成対象外の通常メソッドとして無視する。
-            // SDA0104: a command-source (B-group) attribute is present but no execution-kind (A-group) attribute.
-            // The execution kind is the marker that says "generate the implementation for this partial method" and
-            // is mandatory; source attributes never default it (the former [Procedure]/[DirectSql] → Execute
-            // default is withdrawn — orthogonal combinations such as DirectSql×Query require explicit pairing).
-            // A method with neither group is ignored as a plain non-generated method.
+            // 実行種別を必須とし、SQL ソースやリーダー設定との不正な組み合わせを除外する。
+            // Require an execution kind and reject incompatible SQL sources or reader settings.
+            // SDA0104: A command source requires an execution kind.
+            // SDA0104: コマンドソースには実行種別が必要。
             if (methodType is null)
             {
                 if (isDirectSql || (procedureName is not null) || (builder is not null) || (inlineSql is not null))
@@ -556,8 +512,8 @@ internal static class AccessorModelBuilder
                 continue;
             }
 
-            // SDA0105: 同一メソッドに実行種別属性(A 群)が複数(排他違反)。
-            // SDA0105: more than one execution-kind attribute (A-group) on the same method (exclusive).
+            // SDA0105: Execution kinds are mutually exclusive.
+            // SDA0105: 実行種別は複数指定できない。
             if (executionKindCount >= 2)
             {
                 diagnostics.Add(new DiagnosticInfo(
@@ -567,8 +523,8 @@ internal static class AccessorModelBuilder
                 continue;
             }
 
-            // SDA0106: [Procedure] と [DirectSql] の併用(B 群コマンドソースは排他)。
-            // SDA0106: [Procedure] combined with [DirectSql] (B-group command sources are exclusive).
+            // SDA0106: Procedure and direct SQL are mutually exclusive.
+            // SDA0106: プロシージャと直接指定 SQL は併用できない。
             if (isDirectSql && (procedureName is not null))
             {
                 diagnostics.Add(new DiagnosticInfo(
@@ -578,9 +534,8 @@ internal static class AccessorModelBuilder
                 continue;
             }
 
-            // SDA0107: QueryBuilder 属性は [Procedure] / [DirectSql] と併用できない(SQL ソースが曖昧。SQL ファイル併用は SDA0403 / SDA0404 / SDA0405)。
-            // SDA0107: a QueryBuilder attribute cannot be combined with [Procedure] / [DirectSql] (the SQL source is
-            // ambiguous; the SQL-file combinations are SDA0403 / SDA0404 / SDA0405).
+            // SDA0107: A query builder cannot be combined with another command source.
+            // SDA0107: クエリビルダーと別のコマンドソースは併用できない。
             if ((builder is not null) && (isDirectSql || (procedureName is not null)))
             {
                 diagnostics.Add(new DiagnosticInfo(
@@ -590,10 +545,8 @@ internal static class AccessorModelBuilder
                 continue;
             }
 
-            // SDA0108: [Sql] は他のコマンドソース([DirectSql] / [Procedure] / QueryBuilder 属性)と併用できない(B 群排他。
-            // SQL ファイル併用は SDA0402)。
-            // SDA0108: [Sql] cannot be combined with another command source ([DirectSql] / [Procedure] / QueryBuilder
-            // attribute) — B-group exclusivity; the SQL-file combination is SDA0402.
+            // SDA0108: Inline SQL cannot be combined with another command source.
+            // SDA0108: インライン SQL と別のコマンドソースは併用できない。
             if ((inlineSql is not null) && (isDirectSql || (procedureName is not null) || (builder is not null)))
             {
                 diagnostics.Add(new DiagnosticInfo(
@@ -603,8 +556,8 @@ internal static class AccessorModelBuilder
                 continue;
             }
 
-            // SDA0109: [ReaderBehavior] は [ExecuteReader] 専用(Query 形の behavior は F17 で固定)。
-            // SDA0109: [ReaderBehavior] is only valid on [ExecuteReader] (Query-shape behaviors are fixed by F17).
+            // SDA0109: Reader behavior applies only to ExecuteReader.
+            // SDA0109: リーダーの動作指定は ExecuteReader 専用。
             if ((readerBehavior is not null) && (methodType != MethodType.ExecuteReader))
             {
                 diagnostics.Add(new DiagnosticInfo(
@@ -614,14 +567,10 @@ internal static class AccessorModelBuilder
                 continue;
             }
 
-            // SQL ファイルの解決とその衝突診断(SDA0401 / SDA0403 / SDA0404 / SDA0405 / SqlNotFound)、および 2-way SQL の解析は
-            // .sql を要するため出力段で行う。ここでは symbol 由来のチェックだけを行う。
-            // SQL-file resolution + its conflict diagnostics (SDA0401 / SDA0403 / SDA0404 / SDA0405 / SqlNotFound) and the
-            // 2-way-SQL parse run in the output stage (they need the .sql files); here we keep only the symbol-derived checks.
             if (isDirectSql)
             {
-                // SDA0201: (conn/tx/cancellation を除いた)最初の引数は string でなければならない。
-                // SDA0201: the first parameter (after conn/tx/cancellation) must be `string`.
+                // SDA0201: The first non-structural parameter must supply the SQL string.
+                // SDA0201: 接続などを除く最初の引数には SQL 文字列が必要。
                 var firstUsable = member.Parameters.FirstOrDefault(x =>
                     (x.Type.ToDisplayString() != WellKnownTypeNames.CancellationToken) &&
                     !x.Type.InheritsFrom(WellKnownTypeNames.DbConnection) &&
@@ -637,8 +586,8 @@ internal static class AccessorModelBuilder
                 }
             }
 
-            // SDA0202: パラメータ上の [Name("X")] 重複を(このメソッド内で)検出する。
-            // SDA0202: detect duplicate [Name("X")] on parameters (within this method).
+            // SDA0202: Explicit parameter names must be unique within the method.
+            // SDA0202: 明示されたパラメータ名はメソッド内で一意にする。
             var seenParamNames = new Dictionary<string, IParameterSymbol>(StringComparer.Ordinal);
             var sawNameDuplicate = false;
             foreach (var parameter in member.Parameters)
@@ -671,10 +620,8 @@ internal static class AccessorModelBuilder
                 continue;
             }
 
-            // method スコープの [Naming] が最優先、無ければ class → assembly、いずれも無ければ None。
-            // 適用先は Query 列マッピングの既定列名と [Procedure]/[DirectSql] の POCO 展開パラメータ名([Name] 明示は常に優先)。
-            // A method-scope [Naming] wins; otherwise class → assembly; otherwise None. It applies to the default column
-            // names of the Query mapping and the POCO-expanded parameter names of [Procedure]/[DirectSql] (an explicit [Name] always wins).
+            // メソッド固有の設定を共通設定より優先し、引数の型・変換・方向を束縛モデルに反映する。
+            // Prefer method settings over shared defaults and model argument types, conversions, and directions.
             ReportInvalidNamingValue(diagnostics, member.GetAttributes());
             var methodNaming = NamingAttributeHelper.Resolve(member.GetAttributes()) ?? classNaming ?? NamingConvention.None;
 
@@ -716,15 +663,11 @@ internal static class AccessorModelBuilder
                         var ctorVal = attribute.ConstructorArguments[0].Value;
                         if ((ctorVal is not null) && TryGetProviderDbTypeMapping(rawEnumName, out var providerName, out var propName, out var routeAsBclDbType))
                         {
-                            // enum 値の式を組み立てる：(global::Ns.Enum)42。
-                            // Build the enum-value expression: `(global::Ns.Enum)42`.
                             var rawVal = Convert.ToInt64(ctorVal, CultureInfo.InvariantCulture)
                                 .ToString(CultureInfo.InvariantCulture);
                             var enumValueExpression = rawVal.StartsWith("-", StringComparison.Ordinal) ? $"({enumName})({rawVal})" : $"({enumName}){rawVal}";
                             if (routeAsBclDbType)
                             {
-                                // System.Data.DbType の場合は既存の DbTypeExpression パスへ流す(非ジェネリックな [DbType(DbType)] 属性と等価)。
-                                // System.Data.DbType: route through the existing DbTypeExpression path, equivalent to a non-generic [DbType(DbType)] attribute.
                                 dbTypeExpression = enumValueExpression;
                             }
                             else
@@ -870,8 +813,8 @@ internal static class AccessorModelBuilder
                     new EquatableArray<string>(memberNames));
             }).ToList();
 
-            // Pattern A/B 判定：DbConnection / DbTransaction パラメータの有無を走査する。
-            // Pattern A/B detection: scan for DbConnection / DbTransaction parameters.
+            // 接続の供給元と実行時設定を決め、戻り値の形と結果マッピングを検証する。
+            // Determine the connection source and execution settings, then validate return shapes and result mapping.
             var connectionParam = parameters.FirstOrDefault(x => x.IsDbConnection);
             var transactionParam = parameters.FirstOrDefault(x => x.IsDbTransaction);
             ConnectionPattern connectionPattern;
@@ -909,10 +852,8 @@ internal static class AccessorModelBuilder
                 continue;
             }
 
-            // SDA0302: [Execute] の戻り値型は int/void/Task/Task<int>/ValueTask/ValueTask<int> のいずれかでなければならない
-            // (任意のスカラー T を許す [ExecuteScalar] には適用しない)。
-            // SDA0302: an [Execute] return type must be int/void/Task/Task<int>/ValueTask/ValueTask<int>.
-            // (Does not apply to [ExecuteScalar], which supports an arbitrary scalar T.)
+            // SDA0302: Execute has a restricted set of return types.
+            // SDA0302: Execute の戻り値型には制限がある。
             if ((methodType == MethodType.Execute) && !IsValidExecuteReturn(shape.Value, member.ReturnType))
             {
                 diagnostics.Add(new DiagnosticInfo(
@@ -923,8 +864,8 @@ internal static class AccessorModelBuilder
                 continue;
             }
 
-            // SDA0303 Error / SDA0310 Info: [ExecuteReader] の戻り値シェイプを検証する。
-            // SDA0303 Error / SDA0310 Info: [ExecuteReader] return-shape validation.
+            // SDA0303 / SDA0310: Validate reader returns and report the caller's disposal responsibility.
+            // SDA0303 / SDA0310: リーダーの戻り値を検証し、呼び出し側の破棄責任を通知する。
             if (methodType == MethodType.ExecuteReader)
             {
                 if (!IsReaderShape(shape.Value))
@@ -942,8 +883,8 @@ internal static class AccessorModelBuilder
                     member.Name));
             }
 
-            // SDA0308: IAsyncEnumerable<T> は cancellation パラメータに [EnumeratorCancellation] を要求する。
-            // SDA0308: IAsyncEnumerable<T> requires [EnumeratorCancellation] on its cancellation parameter.
+            // SDA0308: Async iterators require an [EnumeratorCancellation] parameter.
+            // SDA0308: 非同期イテレーターには [EnumeratorCancellation] 引数が必要。
             if (shape == ReturnShape.AsyncEnumerable)
             {
                 var cancellationParameter = member.Parameters.FirstOrDefault(x => x.Type.ToDisplayString() == WellKnownTypeNames.CancellationToken);
@@ -958,8 +899,6 @@ internal static class AccessorModelBuilder
                 }
             }
 
-            // Query 種別では、list/asyncenum はマッピング可能な要素型を持たねばならない。
-            // For the Query kind, a list/asyncenum must have a mappable element type.
             IReadOnlyList<ColumnInfo>? queryColumns = null;
             var useRecordPrimaryCtor = false;
             if (methodType == MethodType.Query)
@@ -973,10 +912,8 @@ internal static class AccessorModelBuilder
                 var (columns, ctorPath) = BuildColumnInfos(diagnostics, member, mapTarget, classSymbol, profileSymbol, methodNaming);
                 queryColumns = columns;
                 useRecordPrimaryCtor = ctorPath;
-                // SDA0307: マッピング可能な列が 1 つも無い要素型（スカラー要素・全プロパティ get-only/[Ignore] 等）は
-                // Query として成立しない。生成コードが未定義参照で壊れる前にモデル層で弾く。
-                // SDA0307: an element type with no mappable columns (scalar element, all get-only/[Ignore] properties, ...)
-                // cannot be queried; reject in the model layer before the emit would produce broken references.
+                // SDA0307: Query results require at least one mappable column.
+                // SDA0307: Query の結果にはマッピング可能な列が必要。
                 if (!columns.Any(static x => !x.Ignored))
                 {
                     diagnostics.Add(new DiagnosticInfo(
@@ -988,8 +925,6 @@ internal static class AccessorModelBuilder
                 }
                 if (ctorPath)
                 {
-                    // record の primary ctor パスが選択されたことをユーザーに知らせる。
-                    // Inform the user that the record primary-constructor path was selected.
                     diagnostics.Add(new DiagnosticInfo(
                         Diagnostics.RecordPrimaryConstructorPath,
                         member.Locations.FirstOrDefault(),
@@ -1000,8 +935,6 @@ internal static class AccessorModelBuilder
 
             var methodMarker = ResolveBindMarker(member.GetAttributes()) ?? classMarker ?? DefaultBindMarker;
 
-            // リテラル SQL が与えられている場合(Builder 無し)に SQL をトークナイズして emit する。
-            // Tokenize & emit SQL when a literal SQL is provided (no Builder).
             string? sqlEmitCode = null;
             string? staticSqlText = null;
             string? staticParameterCode = null;
@@ -1009,8 +942,8 @@ internal static class AccessorModelBuilder
             IReadOnlyList<UsingDirective> methodUsings = Array.Empty<UsingDirective>();
             string? directSqlParameterName = null;
 
-            // SDA0204: 非同期 [Procedure] は out/ref パラメータを使えない。
-            // SDA0204: an async [Procedure] cannot use out/ref parameters.
+            // SDA0204: Async procedures cannot use out/ref parameters.
+            // SDA0204: 非同期プロシージャでは out/ref 引数を使えない。
             if ((procedureName is not null) && IsAsyncShape(shape.Value))
             {
                 foreach (var parameterSymbol in member.Parameters)
@@ -1026,12 +959,8 @@ internal static class AccessorModelBuilder
                 }
             }
 
-            // SDA0205 / SDA0207: [Direction] の整合性チェック。
-            //  - SDA0205: [Procedure] / [Execute] / [DirectSql] 以外のメソッド種別で [Direction] を使用。
-            //  - SDA0207: [Direction] と RefKind の不一致。
-            // SDA0205 / SDA0207: [Direction] consistency checks.
-            //  - SDA0205: [Direction] used on a method kind other than [Procedure] / [Execute] / [DirectSql].
-            //  - SDA0207: [Direction] vs. RefKind mismatch.
+            // SDA0205 / SDA0207: Validate parameter direction and ref-kind combinations.
+            // SDA0205 / SDA0207: パラメータの方向と ref 種別の組み合わせを検証する。
             var directionAllowed = (methodType is MethodType.Execute or MethodType.ExecuteScalar) || isDirectSql || (procedureName is not null);
             foreach (var parameterSymbol in member.Parameters)
             {
@@ -1053,10 +982,10 @@ internal static class AccessorModelBuilder
                         parameterModel.Name));
                     continue;
                 }
+                // SDA0206: ReturnValue parameters are not supported.
+                // SDA0206: ReturnValue パラメータは使用できない。
                 if (parameterModel.Direction == ParameterDirectionType.ReturnValue)
                 {
-                    // [Direction(ReturnValue)] は廃止。ストアドの RETURN 値はメソッドのスカラー戻り値へマップする。
-                    // [Direction(ReturnValue)] is retired; the stored-procedure RETURN value maps to the method's scalar return value instead.
                     diagnostics.Add(new DiagnosticInfo(
                         Diagnostics.ReturnValueDirectionNotAllowed,
                         parameterSymbol.Locations.FirstOrDefault(),
@@ -1090,8 +1019,8 @@ internal static class AccessorModelBuilder
 
             if (isDirectSql)
             {
-                // (conn/tx/cancellation を除いた)最初の string パラメータが SQL ソース。
-                // The first `string` parameter (excluding conn/tx/cancellation) is the SQL source.
+                // Direct SQL source and output bindings.
+                // 直接指定 SQL の入力元と出力束縛。
                 var sqlParam = parameters.FirstOrDefault(x =>
                     !x.IsCancellationToken &&
                     !x.IsDbConnection &&
@@ -1099,10 +1028,8 @@ internal static class AccessorModelBuilder
                     (x.TypeFullName == "string"));
                 directSqlParameterName = sqlParam?.Name;
 
-                // SDA0208 — SQL ソースの string パラメータに [Direction] を付けるのは無効
-                // ([Direction(ReturnValue)] はどこに付いても上で一律 SDA0206 として報告済み)。
-                // SDA0208 — [Direction] on the SQL-source string parameter is invalid.
-                // ([Direction(ReturnValue)] anywhere is reported generally above as SDA0206.)
+                // SDA0208: The SQL source argument cannot be an output parameter.
+                // SDA0208: SQL の入力元となる引数は出力パラメータにできない。
                 foreach (var parameterSymbol in member.Parameters)
                 {
                     var parameterModel = parameters.FirstOrDefault(x => x.Name == parameterSymbol.Name);
@@ -1120,10 +1047,6 @@ internal static class AccessorModelBuilder
                     }
                 }
 
-                // OUT / InOut パラメータの出力束縛(SQL ソース引数と、誤った ReturnValue 指定はスキップ — 既に報告済み)。
-                // POCO 引数の出力プロパティは PocoOutputBindings 経由で追加する。
-                // Output bindings for OUT / InOut parameters (skip the SQL-source param and any erroneous ReturnValue
-                // assignments — those have already been reported). POCO-argument output properties are added via PocoOutputBindings.
                 outputBindings = parameters
                     .Where(x => (x.PocoProperties is null) && !x.IsCancellationToken && !x.IsDbConnection && !x.IsDbTransaction)
                     .Where(x => x.Name != directSqlParameterName)
@@ -1136,8 +1059,8 @@ internal static class AccessorModelBuilder
             }
             else if (procedureName is not null)
             {
-                // Procedure：束縛は Input 以外の Direction を持つメソッドパラメータと、POCO 引数の出力プロパティから導く。
-                // Procedure: bindings are derived from method parameters with a non-Input Direction, plus POCO-argument output properties.
+                // Stored procedure output bindings.
+                // ストアドプロシージャの出力束縛。
                 outputBindings = parameters
                     .Where(x => (x.PocoProperties is null) && (x.Direction != ParameterDirectionType.Input))
                     .Select(x => new OutputBinding(
@@ -1147,13 +1070,8 @@ internal static class AccessorModelBuilder
                     .ToList();
             }
 
-            // QueryBuilder メソッド({Method}__QueryBuilder)は Builders.Generator が完全生成するので、検証すべきユーザー宣言メソッドは無い。
-            // The QueryBuilder method ({Method}__QueryBuilder) is fully generated by Builders.Generator; there is no user-declared method to validate.
-
-            // スカラー戻り値の [TypeHandler<>] を [return:] → method → class → profile のスコープ鎖で解決する。
-            // 候補型を持つのは真のスカラーシェイプだけ。entity/POCO 戻り値は converter の TClr に一致しないので解決は null。
-            // Resolve a [TypeHandler<>] for the scalar return value across the [return:] -> method -> class -> profile scope chain.
-            // Only genuine scalar shapes carry a candidate type; entity/POCO returns never match a converter TClr, so resolution is null.
+            // Scalar return conversion.
+            // スカラー戻り値の変換。
             string? scalarConverterName = null;
             string? scalarConverterDbType = null;
             var scalarSymbol = shape.Value switch
@@ -1173,18 +1091,11 @@ internal static class AccessorModelBuilder
                 }
             }
 
-            // スカラー戻り値を持つ [Procedure] は、ストアドの RETURN 値を(自動追加した ReturnValue パラメータ経由で)メソッドの戻り値へマップする。
-            // A [Procedure] with a scalar return maps the stored-procedure RETURN value to the method's return value (via an auto-added ReturnValue parameter).
             var mapsProcedureReturnValue = (procedureName is not null) &&
                 (shape.Value is ReturnShape.Scalar or ReturnShape.TaskScalar or ReturnShape.ValueTaskScalar);
 
-            // [Sql] インラインはここで 2-way SQL を解析する(.sql と同じパイプライン)。syntax が手元にある transform 段で
-            // 行うことで、SQL 解析診断(SDA05xx)をリテラル内の正確な位置へ割り出せる(割り出せない形は属性引数全体へ
-            // フォールバック)。ファイル方式の解析は従来どおり出力段(CompleteModel)。
-            // [Sql] inline SQL parses HERE (the same pipeline as a .sql file): running in the transform stage, where the
-            // syntax is at hand, lets SQL-parse diagnostics (SDA05xx) map to the exact position inside the literal
-            // (unmappable forms fall back to the whole attribute argument). File-based parsing stays in the output
-            // stage (CompleteModel).
+            // Parse inline SQL here while its syntax is available for precise diagnostics.
+            // 正確な診断位置を得るため、構文情報がある段階でインライン SQL を解析する。
             var pendingReferences = new List<PendingReference>();
             if (inlineSql is not null)
             {
@@ -1204,8 +1115,6 @@ internal static class AccessorModelBuilder
                 methodUsings = inlineUsings;
             }
 
-            // SqlSource(クエリ構築方法)は MethodType と直交。同時成立しないこと(B 群)は SDA0106/0107/0404 が担保済み。
-            // SqlSource (how the SQL is built) is orthogonal to MethodType; B-group exclusivity is enforced by SDA0106/0107/0404.
             var sqlSource = builder is not null
                 ? SqlSource.QueryBuilder
                 : procedureName is not null
@@ -1271,8 +1180,8 @@ internal static class AccessorModelBuilder
             ? string.Empty
             : classSymbol.ContainingNamespace.ToDisplayString();
 
-        // クラスレベル属性を読む：[Inject(...)] / [Provider("...")] / [ExecuteConfig(...)]。
-        // Read class-level attributes: [Inject(...)], [Provider("...")], [ExecuteConfig(...)].
+        // Class-level dependencies and provider configuration.
+        // クラス単位の依存関係とプロバイダー設定。
         string? providerName = null;
         var injects = new List<InjectModel>();
         var seenInjectNames = new HashSet<string>(StringComparer.Ordinal);
@@ -1285,8 +1194,8 @@ internal static class AccessorModelBuilder
                 (attribute.ConstructorArguments[1].Value is string injectName) &&
                 !String.IsNullOrEmpty(injectName))
             {
-                // SDA0007: 同一クラス内で [Inject] の Name が重複している。
-                // SDA0007: duplicate [Inject] Name within the same class.
+                // SDA0007: Inject names must be unique.
+                // SDA0007: Inject 名は重複できない。
                 if (!seenInjectNames.Add(injectName))
                 {
                     diagnostics.Add(new DiagnosticInfo(
@@ -1297,10 +1206,8 @@ internal static class AccessorModelBuilder
                     continue;
                 }
 
-                // SDA0008: [Inject] の Name が(partial)クラス内の既存フィールド/プロパティ、または予約済みプロバイダ ctor 引数
-                // (__dbProvider / __providerSelector)と衝突している。
-                // SDA0008: an [Inject] Name collides with an existing field/property in the (partial) class
-                // or with the reserved provider ctor parameter (`__dbProvider` / `__providerSelector`).
+                // SDA0008: Inject names cannot conflict with existing or generated members.
+                // SDA0008: Inject 名は既存または生成されるメンバーと重複できない。
                 if (HasUserDeclaredFieldOrProperty(classSymbol, injectName) || (injectName is "__dbProvider" or "__providerSelector"))
                 {
                     diagnostics.Add(new DiagnosticInfo(
@@ -1330,8 +1237,8 @@ internal static class AccessorModelBuilder
                 (attribute.ConstructorArguments[0].Value is string pName))
             {
                 providerName = pName;
-                // SDA0014: [Provider("")] 名前が空 → 警告。
-                // SDA0014: [Provider("")] empty name -> warning.
+                // SDA0014: Warn when the provider name is empty.
+                // SDA0014: プロバイダー名が空の場合は警告する。
                 if (String.IsNullOrEmpty(pName))
                 {
                     diagnostics.Add(new DiagnosticInfo(
@@ -1344,10 +1251,10 @@ internal static class AccessorModelBuilder
                 (attribute.ConstructorArguments.Length >= 1) &&
                 (attribute.ConstructorArguments[0].Value is INamedTypeSymbol profileType))
             {
-                // SDA0009: 対象型は [AccessorProfile] を持たねばならない。
-                // SDA0009: the target type must carry [AccessorProfile].
                 var profileAttrs = profileType.GetAttributes();
                 var hasProfile = profileAttrs.Any(x => x.AttributeClass?.ToDisplayString() == AccessorProfileAttributeName);
+                // SDA0009: The configured type must be an accessor profile.
+                // SDA0009: 設定された型はアクセサプロファイルである必要がある。
                 if (!hasProfile)
                 {
                     diagnostics.Add(new DiagnosticInfo(
@@ -1356,9 +1263,9 @@ internal static class AccessorModelBuilder
                         classSymbol.Name,
                         profileType.ToDisplayString()));
                 }
-                // SDA0010: profile 自身は [ExecuteConfig] を持ってはならない(循環参照になる)。
-                // SDA0010: the profile itself must not have [ExecuteConfig] (would be circular).
                 var profileHasConfig = profileAttrs.Any(x => x.AttributeClass?.ToDisplayString() == ExecuteConfigAttributeName);
+                // SDA0010: Profiles cannot refer to another profile.
+                // SDA0010: プロファイルから別のプロファイルを参照できない。
                 if (profileHasConfig)
                 {
                     diagnostics.Add(new DiagnosticInfo(
@@ -1371,8 +1278,8 @@ internal static class AccessorModelBuilder
 
         var requiresFactory = methods.Any(x => x.ConnectionPattern == ConnectionPattern.None);
 
-        // SDA0015: [Provider] が設定されているのに、IDbProviderSelector.GetProvider(name) を消費する Pattern B メソッドが無い。
-        // SDA0015: [Provider] is set but no Pattern B method consumes IDbProviderSelector.GetProvider(name).
+        // SDA0015: Warn when no method uses the named provider.
+        // SDA0015: 指定されたプロバイダーを使うメソッドがなければ警告する。
         if ((providerName is not null) && (methods.Count > 0) && !requiresFactory)
         {
             diagnostics.Add(new DiagnosticInfo(
@@ -1382,10 +1289,8 @@ internal static class AccessorModelBuilder
                 providerName));
         }
 
-        // SDA0016: コード参照側の判定をここで(symbol 由来で)計算する。SQL ファイル参照側と SDA0016 診断本体は
-        // .sql を持つ出力段で評価する。結果は InjectModel.ReferencedInCode に載せて運ぶ。
-        // SDA0016: compute the code-reference half here (symbol-derived). The SQL-file-reference half and the SDA0016
-        // diagnostic itself are evaluated at the output stage (which has the .sql files); the result is carried on InjectModel.ReferencedInCode.
+        // SDA0016: Record code references; SQL references are checked later.
+        // SDA0016: コードからの参照を記録し、SQL からの参照は後で確認する。
         for (var i = 0; i < injects.Count; i++)
         {
             var injectedName = injects[i].Name;
@@ -1588,18 +1493,14 @@ internal static class AccessorModelBuilder
         return false;
     }
 
-    // プロバイダ enum のホワイトリスト。許可された enum 型については true を返し、対応するプロバイダの DbParameter 派生型と
-    // そのネイティブ DbType プロパティ名を出力する。BCL の System.Data.DbType の場合は routeAsBclDbType を true にして、
-    // 呼び出し側がプロバイダキャストを出さず既存の DbTypeExpression 出力パスへ流すようにする。
-    // Provider enum whitelist. Returns true with the matching provider DbParameter-derived type and its native DbType
-    // property name for whitelisted enum types. The BCL System.Data.DbType sets routeAsBclDbType to true so the caller
-    // routes it through the existing DbTypeExpression emission path instead of emitting a provider cast.
     private static bool TryGetProviderDbTypeMapping(
         string enumFullyQualifiedName,
         out string providerParameterTypeFullName,
         out string providerPropertyName,
         out bool routeAsBclDbType)
     {
+        // Map supported enums to parameter types and properties; route DbType through the standard path.
+        // 対応する enum をパラメータ型とプロパティに対応付け、DbType は標準経路で処理する。
         switch (enumFullyQualifiedName)
         {
             case "System.Data.DbType":
@@ -1857,12 +1758,10 @@ internal static class AccessorModelBuilder
                 dbReader);
         }
 
-        // SDA0311 (Info): 非 null の参照型カラムが DB NULL として読まれると default!(＝ null)に落ち、NRT の穴になる。
-        // [NotNullColumn] でオプトアウト可。converter 束縛および値型のカラムは除外(値型の default は無害)。
-        // SDA0311 (Info): a non-nullable reference-type column read as DB NULL falls through as default! (i.e. null), an
-        // NRT hole. [NotNullColumn] opts out; converter-bound and value-type columns are excluded (a value-type default is benign).
         void CheckNonNullableDbNull(ITypeSymbol type, string propName, bool skipNullCheck, ConverterReadBinding? converter)
         {
+            // SDA0311: Report non-nullable reference columns that may receive DB NULL.
+            // SDA0311: DB NULL を受け取る可能性のある非 null 参照型の列を報告する。
             if ((converter is null) && !skipNullCheck &&
                 type.IsReferenceType && (type.NullableAnnotation == NullableAnnotation.NotAnnotated))
             {
@@ -1982,15 +1881,10 @@ internal static class AccessorModelBuilder
         return (infos, false);
     }
 
-    // [Sql] リテラル内の SQL 文字オフセット → ソース位置(LocationInfo)の変換関数を作る。対応形は通常リテラル
-    // (主要エスケープ)・verbatim・raw(単一行/複数行)。対応外の形(連結式・未知エスケープ等)や走査中の不一致は
-    // null を返し、呼び出し側が属性引数全体の位置へフォールバックする。
-    // Build a mapper from a character offset inside the [Sql] SQL text to a source LocationInfo. Supported forms:
-    // regular literals (common escapes), verbatim, and raw (single/multi-line). Unsupported forms (concatenation,
-    // unknown escapes, ...) or a mismatch during the walk return null, and the caller falls back to the whole
-    // attribute argument.
     private static Func<int, LocationInfo?>? CreateSqlOffsetLocationFactory(ExpressionSyntax? argumentExpression)
     {
+        // Map SQL offsets to source positions; unsupported literals fall back to the attribute.
+        // SQL 内の位置をソース位置に対応付け、未対応のリテラルは属性位置に戻す。
         if (argumentExpression is not LiteralExpressionSyntax literal)
         {
             return null;
@@ -2015,13 +1909,10 @@ internal static class AccessorModelBuilder
         };
     }
 
-    // value(SQL テキスト)の各文字オフセット → token.Text(引用符・エスケープ込みのソース表記)内オフセットの表を作る。
-    // 非エスケープ文字はソースと突き合わせて検証し、想定と異なる形(改行正規化等)なら false でフォールバックさせる。
-    // Build the per-character table from the value (SQL text) offsets to offsets inside token.Text (the source form
-    // with quotes/escapes). Non-escaped characters are verified against the source; any unexpected shape (newline
-    // normalisation etc.) returns false so the caller falls back.
     private static bool TryBuildOffsetMap(SyntaxToken token, string text, string value, int[] map)
     {
+        // Match SQL characters to their source offsets, rejecting unexpected representations.
+        // SQL の各文字をソース位置に対応付け、想定外の表現は除外する。
         if (token.IsKind(SyntaxKind.SingleLineRawStringLiteralToken) || token.IsKind(SyntaxKind.MultiLineRawStringLiteralToken))
         {
             return TryBuildRawOffsetMap(text, value, map);
@@ -2120,12 +2011,10 @@ internal static class AccessorModelBuilder
         return true;
     }
 
-    // raw string literal 用：単一行は開き引用符直後から 1:1。複数行は閉じ引用符行のインデント幅を各行頭から除いた
-    // 領域が value(改行表現はソースのまま。突き合わせ検証で崩れたら false)。
-    // For raw string literals: single-line maps 1:1 right after the opening quotes. Multi-line strips the closing
-    // line's indentation from each line (newlines stay as in source; a mismatch during verification returns false).
     private static bool TryBuildRawOffsetMap(string text, string value, int[] map)
     {
+        // Match raw literal content to source offsets, accounting for multiline indentation.
+        // raw リテラルの内容を、複数行のインデントを考慮してソース位置に対応付ける。
         var quoteCount = 0;
         while ((quoteCount < text.Length) && (text[quoteCount] == '"'))
         {
@@ -2203,14 +2092,10 @@ internal static class AccessorModelBuilder
             RequiresInitOnlySet: true,
             Ignored: true);
 
-    // CLR プロパティ型を具体的な DbDataReader.GetXxx メソッドへ対応付ける。組み込みの高速パスが無ければ null を返す
-    // (その場合 emit は ExecuteHelper.GetValue<T> にフォールバックする)。Nullable<T> はアンラップし、基底型でディスパッチする。
-    // Enum 型では基底プリミティブの GetXxx メソッドと enum の FQN を返し、呼び出し側が明示キャストを emit できるようにする。
-    // Maps a CLR property type to its concrete DbDataReader.GetXxx method, or returns null when no built-in fast path
-    // exists (in which case the emit falls back to ExecuteHelper.GetValue<T>). Unwraps Nullable<T>; the underlying type
-    // drives the dispatch. For Enum types, returns the underlying primitive's GetXxx method plus the enum's FQN so the caller can emit an explicit cast.
     private static (string? TypedReader, string? EnumCastFullName, string? EnumUnderlyingCast) ClassifyColumnType(ITypeSymbol propertyType)
     {
+        // Select a typed reader and any required enum casts; other types use the generic reader.
+        // 型別リーダーと必要な enum キャストを選び、それ以外は汎用リーダーを使う。
         var underlying = propertyType;
         if ((propertyType is INamedTypeSymbol namedTypeSymbol) && namedTypeSymbol.IsGenericType &&
             (namedTypeSymbol.ConstructedFrom.SpecialType == SpecialType.System_Nullable_T))
@@ -2275,12 +2160,10 @@ internal static class AccessorModelBuilder
         return (typed, null, null);
     }
 
-    // パラメータが POCO 引数(public プロパティ 1 つにつき 1 DB パラメータへ展開)になるのは、その型がユーザー定義の
-    // class/record/struct のとき。BCL スカラー、enum、配列、connection/transaction/cancellation token は対象外。
-    // A parameter is a POCO argument (expanded into one DB parameter per public property) when its type is a user-defined
-    // class/record/struct — not a BCL scalar, enum, array, or connection/transaction/cancellation token.
     private static bool IsPocoParameter(ITypeSymbol type)
     {
+        // Expand user-defined objects with readable public properties as POCO parameters.
+        // 読み取り可能な public プロパティを持つユーザー定義型を POCO 引数として展開する。
         if (type is not INamedTypeSymbol { TypeKind: (TypeKind.Class or TypeKind.Struct) } namedTypeSymbol)
         {
             return false;
@@ -2302,17 +2185,10 @@ internal static class AccessorModelBuilder
             .Any(static x => (x.DeclaredAccessibility == Accessibility.Public) && (x.GetMethod is not null));
     }
 
-    // POCO 引数の public プロパティを束縛メタデータへ展開する。既定は Input。[Direction(Output/InputOutput)] で出力になる。
-    // [Name]/[DbType]/[SqlSize]/[AnsiString] はプロパティ単位で尊重。[Ignore] は除外([Direction(ReturnValue)] は廃止 → Input 扱い)。
-    // OUT / InputOutput パラメータは具体的な DbType を必要とする — さもないと SQL Server は sql_variant パラメータを作り、
-    // 手続きの型付き OUT パラメータへ暗黙変換できない。DbType 式は CLR 型(Nullable<T> / enum はアンラップ)から推論し、不明なら null。
-    // Expand a POCO argument's public properties into bind metadata. Default Input; [Direction(Output/InputOutput)] makes
-    // a property an output. [Name]/[DbType]/[SqlSize]/[AnsiString] honoured per property. [Ignore] excludes.
-    // ([Direction(ReturnValue)] is retired -> treated as Input.) OUT / InputOutput parameters need a concrete DbType —
-    // SQL Server otherwise creates a sql_variant parameter that cannot implicitly convert to the procedure's typed OUT
-    // parameter. Infers a DbType expression from the CLR type (Nullable<T> / enum unwrapped); null when unknown.
     private static string? InferDbTypeExpression(ITypeSymbol type)
     {
+        // Infer a concrete DbType for output parameters to avoid SQL Server's sql_variant fallback.
+        // SQL Server の sql_variant を避けるため、出力パラメータの具体的な DbType を推論する。
         var resolvedType = ConverterScopeHelper.UnwrapNullable(type);
         if ((resolvedType.TypeKind == TypeKind.Enum) && (resolvedType is INamedTypeSymbol namedType) && (namedType.EnumUnderlyingType is { } underlyingType))
         {
@@ -2355,6 +2231,8 @@ internal static class AccessorModelBuilder
         string argName,
         NamingConvention naming)
     {
+        // Expand readable POCO properties into parameter bindings using their attributes.
+        // POCO の読み取り可能なプロパティを、属性に従ってパラメータ束縛に展開する。
         var scope = new ConverterResolver.Scope(method, classSymbol, profileSymbol);
         var list = new List<PocoBindProperty>();
         foreach (var property in EntityPropertyHelper.GetInstanceProperties(pocoType))
@@ -2479,10 +2357,10 @@ internal static class AccessorModelBuilder
                     pp.ConverterTypeFullName is null ? pp.TypeFullName : pp.ConverterDbTypeFullName!,
                     pp.ConverterTypeFullName)));
 
-    // SDA0101: メソッドを生成対象データメソッドとして確立する属性群。これらを持つ非 partial メソッドはユーザーエラー(partial 必須)。
-    // SDA0101: the attributes that establish a method as a generated data method. A non-partial method carrying one of these is a user error (must be `partial`).
     private static bool HasDataMethodAttribute(IMethodSymbol method)
     {
+        // SDA0101: Identify attributes that require a partial data method.
+        // SDA0101: partial データメソッドを必要とする属性を判定する。
         foreach (var attribute in method.GetAttributes())
         {
             var name = attribute.AttributeClass?.ToDisplayString();
@@ -2517,11 +2395,10 @@ internal static class AccessorModelBuilder
     private static string TrimVerbatim(string name) =>
         name.StartsWith("@", StringComparison.Ordinal) ? name[1..] : name;
 
-    // メソッドが QueryBuilder 派生属性([Insert]/[Update]/…)を持つのは、その属性クラスのいずれかが
-    // Smart.Data.Accessor.Builders.QueryBuilderAttribute を継承するとき。
-    // A method carries a QueryBuilder-derived attribute ([Insert]/[Update]/...) when any of its attribute classes inherits from Smart.Data.Accessor.Builders.QueryBuilderAttribute.
     private static bool IsQueryBuilderAttribute(INamedTypeSymbol? attributeClass)
     {
+        // Recognize built-in and custom query builder attributes.
+        // 組み込みおよび独自のクエリビルダー属性を判定する。
         for (var current = attributeClass; current is not null; current = current.BaseType)
         {
             if (current.ToDisplayString() == QueryBuilderAttributeName)
@@ -2603,10 +2480,8 @@ internal static class AccessorModelBuilder
                 pragmaName));
         }
 
-        // SDA0505 / SDA0506: /*% %/ コードブロックはそのまま出力されるので、波括弧の不均衡は放置すると分かりにくい C# エラーとして
-        // 表面化する。SQL の位置で報告して出力をスキップする(トークナイザエラーのパスと同様。Error なのでどちらにせよビルドは失敗する)。
-        // SDA0505 / SDA0506: the /*% %/ code blocks are emitted verbatim, so unbalanced braces would otherwise surface as
-        // a confusing C# error. Report at the SQL location and skip emission (matches the tokenizer-error path; the Error fails the build either way).
+        // SDA0505 / SDA0506: Report unbalanced code blocks before emitting invalid C#.
+        // SDA0505 / SDA0506: 不正な C# を出力する前にコードブロックの括弧の不一致を報告する。
         switch (NodeBuilder.CheckBraceBalance(nodes))
         {
             case NodeBuilder.BraceBalance.UnclosedBlock:

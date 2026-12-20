@@ -7,8 +7,8 @@ using Smart.Data.Accessor.Shared.Builders;
 
 using SourceGenerateHelper;
 
-// SQL Server Builder の emit：種別毎の SQL 組み立て(bracket クォート、OFFSET/FETCH ページング、MERGE/OUTPUT)。プリミティブは共有 SqlEmit。
-// Emit for the SQL Server builder: per-kind SQL assembly (bracket quoting, OFFSET/FETCH paging, MERGE/OUTPUT). Primitives via the shared SqlEmit.
+// SQL Server 用モデルから、SQL Server 固有の SQL とパラメータを組み立てるヘルパーを生成する。
+// Generates helpers that assemble SQL Server-specific SQL and parameters from query builder models.
 internal static class SqlServerSourceBuilder
 {
     public static void EmitMethod(SourceBuilder builder, SqlServerMethodModel method)
@@ -229,13 +229,6 @@ internal static class SqlServerSourceBuilder
         }
     }
 
-    // MERGE による UPSERT。USING で束縛値の仮想行 S を作り [Key] で突合、WHEN MATCHED で非キー・非 [DatabaseManaged] 列を更新、WHEN NOT MATCHED で INSERT。
-    // USING の仮想行には [Key] 列を必ず含める：identity 主キー([Key]+[DatabaseManaged])でも ON の突合値として必要
-    // (含めないと S に列が無く実行時エラー 207 になる)。INSERT 側は従来どおり [DatabaseManaged] を除外(identity へは挿入しない)。
-    // Build a MERGE upsert: a source row S from the bound values, matched on [Key]; WHEN MATCHED updates the non-key, non-[DatabaseManaged] columns and WHEN NOT MATCHED inserts.
-    // The USING source row must always include the [Key] columns: even an identity primary key ([Key]+[DatabaseManaged])
-    // is needed as the match value in ON (omitting it leaves S without the column → runtime error 207). The INSERT side
-    // keeps excluding [DatabaseManaged] (never insert into identity).
     private static void EmitMerge(SourceBuilder builder, SqlServerMergeModel model)
     {
         if (!model.HasEntityType || (model.EntityParamName is null))
@@ -243,6 +236,8 @@ internal static class SqlServerSourceBuilder
             return;
         }
 
+        // 突合には identity キーを含めるが、INSERT では DB 管理列を除外する。
+        // Include identity keys for matching, but exclude database-managed columns from INSERT.
         var sourceColumns = model.Columns.Where(static x => x.Flags.IsKey() || !x.Flags.IsDatabaseManaged()).ToList();
         var insertColumns = model.Columns.Where(static x => !x.Flags.IsDatabaseManaged()).ToList();
         var keys = model.Columns.Where(static x => x.Flags.IsKey()).ToList();

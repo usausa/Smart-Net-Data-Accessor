@@ -7,21 +7,22 @@ using Smart.Data.Accessor.Generator.Helpers;
 using Smart.Data.Accessor.Generator.Sql.Nodes;
 using Smart.Data.Accessor.Shared.Helpers;
 
+// 解析済みの SQL ノードから SQL 構築とパラメータ束縛のコードを生成し、
+// 静的 SQL の最適化や呼び出し側の検証に必要な情報をまとめる。
+// Emits SQL construction and parameter binding code from parsed nodes, together with
+// information needed for static SQL optimization and caller-side validation.
 internal static class NodeEmitter
 {
+    // SQL の構築結果と、アクセサの実装・検証に必要な付随情報を保持する。
+    // Holds generated SQL code and metadata needed to implement and validate the accessor.
     public sealed class EmitResult
     {
-        // SQL build code lines (StringBuilderPool path), one statement per line, with no leading
-        // indentation. The caller indents each line via SourceBuilder at its current IndentLevel.
         public string Code { get; }
 
-        // Non-null when the SQL has no dynamic branches (no CodeNode / RawSqlNode and no multi-value
-        // /*@ list */ parameter). In that case the literal SQL text is pre-built at code-gen time and
-        // emitted as `cmd.CommandText = "..."`, bypassing StringBuilderPool.Rent / Return at runtime.
+        // 動的な構築が不要な場合だけ、実行時の文字列組み立てを省ける。
+        // When SQL is static, runtime string construction can be skipped.
         public string? StaticSqlText { get; }
 
-        // Parameter setup code lines used when StaticSqlText is non-null. One statement per line,
-        // with no leading indentation; caller controls indent.
         public string StaticParameterCode { get; }
 
         public IReadOnlyList<string> UndefinedParameters { get; }
@@ -47,40 +48,36 @@ internal static class NodeEmitter
         }
     }
 
-    // Output / InOut / ReturnValue binding captured during emission. The Generator pre-declares the
-    // handle variable before the SQL build try-block and uses it after Execute to write the parameter
-    // value back to out/ref args.
+    // 実行後に出力値を引数へ書き戻すための対応を保持する。
+    // Holds the binding used to write an output value back to an argument after execution.
     public sealed record OutputBinding(string ParameterName, string HandleName);
 
-    // Per-parameter attribute metadata gathered from method parameters.
+    // メソッド引数の属性から得た、パラメータ束縛に必要な設定を保持する。
+    // Holds parameter binding settings derived from method argument attributes.
     public sealed class ParameterAttributes
     {
-        public string? DbTypeExpression { get; init; }   // e.g. "global::System.Data.DbType.AnsiString" or null
+        public string? DbTypeExpression { get; init; }
         public int? Size { get; init; }
         public Direction Direction { get; init; } = Direction.Input;
-        public string? OutputHandleName { get; init; }   // optional local variable name to capture DbParameter handle
+        public string? OutputHandleName { get; init; }
 
-        // FQN of the enum's underlying primitive when this parameter is an enum (or Nullable<enum>);
-        // used to emit an explicit cast so AssignValue's runtime Convert.ChangeType is bypassed. Only
-        // applied when the SQL marker references the bare parameter name (no member access path).
+        // 単独の引数を束縛するときに列挙型を基底型へ変換し、実行時の型変換を避ける。
+        // Convert a bare enum argument to its underlying type to avoid runtime conversion.
         public string? EnumUnderlyingFullName { get; init; }
 
         public bool IsNullableEnum { get; init; }
 
-        // provider-specific DbType assignment emitted after the
-        // AddInParameter/AddOutParameter/AddInOutParameter call.
+        // プロバイダー固有のパラメータ型設定。
+        // Provider-specific parameter type settings.
         public string? ProviderParameterTypeFullName { get; init; }
         public string? ProviderPropertyName { get; init; }
         public string? ProviderValueExpression { get; init; }
 
-        // non-null when a [TypeHandler<>] applies to this parameter; the bound value is written via
-        // TConverter.ToDb(...). Applied only to a bare parameter marker (no member-access path).
-        // ConverterValueIsNullable adds a HasValue guard for Nullable<TClr>.
+        // 型ハンドラーを使用する入力値の変換設定。
+        // Input conversion settings for a type handler.
         public string? ConverterTypeFullName { get; init; }
         public bool ConverterValueIsNullable { get; init; }
 
-        // the converter's IValueConverter<TDb, TClr> type-argument FQNs, for emitting
-        // ExecuteHelper.AddInParameter<TConverter, TDb, TClr>. Meaningful only with ConverterTypeFullName.
         public string? ConverterDbTypeFullName { get; init; }
         public string? ConverterClrTypeFullName { get; init; }
     }
@@ -117,19 +114,20 @@ internal static class NodeEmitter
         var outputBindings = new List<OutputBinding>();
         var counter = 0;
 
-        // Emit a parameter-binding line into both buffers. The output is indent-less;
-        // the caller indents each line via SourceBuilder at the appropriate IndentLevel.
+        // 静的 SQL と動的 SQL の両方で共通のパラメータ束縛を使う。
+        // Share parameter bindings between the static and dynamic SQL paths.
         void EmitParamLine(string line)
         {
             sb.Append(line).Append('\n');
             sbStaticParam.Append(line).Append('\n');
         }
 
+        // ノードごとに SQL と束縛コードを組み立て、静的 SQL として扱えるか判定する。
+        // Assemble SQL and bindings from the nodes and determine whether the SQL is static.
+        // using ディレクティブはアクセサ単位で出力されるため、メソッド本体には含めない。
+        // Using directives are emitted at accessor level, not in method bodies.
         foreach (var node in nodes)
         {
-            // UsingNode is consumed by DataAccessorGenerator at the accessor level (aggregated and
-            // emitted as file-header `using` directives). Skip it here to avoid duplicating in the
-            // method body.
             switch (node)
             {
                 case SqlNode sqlNode:
@@ -151,17 +149,14 @@ internal static class NodeEmitter
                     var attributes = attributeLookup(root);
                     var sizeArg = attributes?.Size is { } size ? ", " + size.ToString(CultureInfo.InvariantCulture) : string.Empty;
                     var direction = attributes?.Direction ?? Direction.Input;
-                    // Apply the converter (ToDb) or the enum-cast only when the SQL token is the bare
-                    // parameter (no member access) — for `entity.X` the leaf type is unknown to this
-                    // layer. A converter takes priority over the enum cast.
+                    // メンバー参照の末端型はここでは不明なため、単独の引数だけに変換設定を適用する。
+                    // The leaf type of a member access is unknown here, so apply conversions only to bare arguments.
                     var valueExpression = parameterNode.Name;
                     var inMethod = "AddInParameter";
                     if (!parameterNode.Name.Contains('.'))
                     {
                         if (attributes?.ConverterTypeFullName is { } converter)
                         {
-                            // Bind via the converter-sharing overload; valueExpression stays raw (the helper
-                            // calls TConverter.ToDb + handles null/Nullable).
                             inMethod = CodeExpressionHelper.AddInParameterConverter(converter, attributes.ConverterDbTypeFullName!, attributes.ConverterClrTypeFullName!);
                         }
                         else if (attributes?.EnumUnderlyingFullName is { } enumUnderlying)
@@ -174,8 +169,6 @@ internal static class NodeEmitter
                         && (attributes.ProviderValueExpression is not null);
                     if (parameterNode.IsMultiple)
                     {
-                        // /*@ list */ expands to a comma-separated placeholder list whose
-                        // arity depends on the IEnumerable count -> SQL text is dynamic.
                         hasDynamicSql = true;
                         requiresIEnumerable = true;
                         sb.Append("global::Smart.Data.Accessor.Helpers.ExecuteHelper.AddInParameters(__sb, __cmd, ")
@@ -191,9 +184,6 @@ internal static class NodeEmitter
                         staticSql.Append(parameterName);
                         if (hasProvider)
                         {
-                            // Skip the positional DbType? slot — provider-specific assignment
-                            // will set the native typed property. Use named arg for size to
-                            // keep the call unambiguous.
                             var providerSizeArg = attributes?.Size is { } providerSize
                                 ? ", size: " + providerSize.ToString(CultureInfo.InvariantCulture)
                                 : string.Empty;
@@ -208,7 +198,6 @@ internal static class NodeEmitter
                     }
                     else
                     {
-                        // OUT / InOut / ReturnValue — DbType is required.
                         var dbTypeExpression = attributes?.DbTypeExpression ?? "global::System.Data.DbType.Object";
                         var handle = attributes?.OutputHandleName ?? $"__op_{parameterNode.Name}";
                         outputBindings.Add(new OutputBinding(parameterNode.Name, handle));
@@ -239,10 +228,6 @@ internal static class NodeEmitter
                 }
 
                 case RawSqlNode rawSqlNode:
-                    // /*# expr */ substitutes the expression value into the SQL text itself (a dynamic
-                    // ORDER BY column etc.) instead of binding a parameter. StringBuilder.Append resolves
-                    // the overload from the expression type, so a non-nullable value type works as well
-                    // (a null-conditional would not compile there) and a null value appends nothing.
                     hasDynamicSql = true;
                     sb.Append("__sb.Append(")
                         .Append(rawSqlNode.Source)

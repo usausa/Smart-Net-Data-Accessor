@@ -7,11 +7,8 @@ using Smart.Data.Accessor.Shared.Builders;
 
 using SourceGenerateHelper;
 
-// 標準(既定)Builder の transform。共有 ClassScanner で走査し MethodResolver で解決、属性名→生成デリゲートの対応表で
-// per-kind Model を直接構築する(Operation enum は持たない)。種別固有の診断(キー欠如など)は各生成メソッドで出す。
-// Transform for the standard (default) builder. Scans via the shared ClassScanner and resolves via MethodResolver, then
-// builds the per-kind model directly through an attribute-name → build-delegate table (no Operation enum). Kind-specific
-// diagnostics (missing key, etc.) are raised in each build method.
+// 標準クエリビルダーの対象メソッドを解析し、SQL の種類に応じたモデルと診断を作る。
+// Analyzes standard query builder methods and creates operation-specific models and diagnostics.
 internal static class StandardModelBuilder
 {
     private const string Ns = "Smart.Data.Accessor.Attributes.";

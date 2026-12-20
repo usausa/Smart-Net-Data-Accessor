@@ -2,11 +2,8 @@ namespace Smart.Data.Accessor.Shared.Helpers;
 
 using Microsoft.CodeAnalysis;
 
-// Shared (linked source) reader for an entity property's column-mapping attributes ([Name] / [Key] /
-// [DatabaseManaged] / [Ignore]). Both generators enumerate entity properties and build their OWN
-// equatable Model from the result (core ColumnInfo for result mapping; Builder EntityColumn for
-// INSERT/UPDATE) — only the per-property attribute reading is shared, not the Model. The result is a
-// small value-equatable Info (named XxxInfo, not XxxModel).
+// エンティティのプロパティから、読み取りとクエリ生成に共通する列マッピング設定を取得する。
+// Reads column-mapping settings from entity properties for result mapping and query generation.
 internal static class ColumnAttributeHelper
 {
     private const string NameAttributeName = "Smart.Data.Accessor.Attributes.NameAttribute";
@@ -14,9 +11,6 @@ internal static class ColumnAttributeHelper
     private const string KeyAttributeName = "Smart.Data.Accessor.Attributes.KeyAttribute";
     private const string DatabaseManagedAttributeName = "Smart.Data.Accessor.Attributes.DatabaseManagedAttribute";
 
-    // Reads the column-mapping attributes of an entity property. ColumnName falls back to the property
-    // name converted by the [Naming] convention when [Name] is absent (an explicit [Name] always wins).
-    // (Consumers apply their own member-eligibility filter — accessibility, static, get/set — before/after this.)
     public static ColumnAttributeInfo Read(IPropertySymbol property, NamingConvention naming)
     {
         string? name = null;
@@ -47,6 +41,6 @@ internal static class ColumnAttributeHelper
     }
 }
 
-// Equatable result of column-mapping attribute reading (an Info shared as a Model member, not a
-// generator Mapping Model).
+// プロパティに指定された列マッピングの解決結果。
+// Resolved column-mapping settings for a property.
 internal readonly record struct ColumnAttributeInfo(string ColumnName, bool IsKey, int KeyOrder, bool IsDatabaseManaged, bool IsIgnored);
