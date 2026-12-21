@@ -402,6 +402,11 @@ internal static class AccessorSourceBuilder
         }
     }
 
+    private static void EmitAwaitUsing(SourceBuilder builder, string variable)
+    {
+        builder.Indent().Append("await using var ").Append(variable).Append("Disposer = global::System.Threading.Tasks.TaskAsyncEnumerableExtensions.ConfigureAwait(").Append(variable).Append(", false);").NewLine();
+    }
+
 #pragma warning disable CA1861
     private static void EmitMethod(SourceBuilder builder, MethodModel method, string? providerName, MappingSet? mapping)
     {
@@ -436,7 +441,8 @@ internal static class AccessorSourceBuilder
 
         // リーダーを返す場合はコマンドと接続の所有権を移すため、通常の自動破棄を使わない。
         // Reader-returning methods transfer command and connection ownership instead of disposing them normally.
-        var cmdKeyword = isReader ? "var" : "using var";
+        var awaitUsing = isAsync && !isReader;
+        var cmdKeyword = isReader || isAsync ? "var" : "using var";
         var ownsConnectionForReader = isReader && (method.ConnectionPattern == ConnectionPattern.None);
 
         // 引数または注入されたプロバイダーから接続を用意し、実行用コマンドを作る。
@@ -468,6 +474,10 @@ internal static class AccessorSourceBuilder
                     builder.Indent().Append("if (").Append(connName).Append(".State == global::System.Data.ConnectionState.Closed) ").Append(connName).Append(".Open();").NewLine();
                 }
                 builder.Indent().Append(cmdKeyword).Append(" __cmd = ").Append(connName).Append(".CreateCommand();").NewLine();
+                if (awaitUsing)
+                {
+                    EmitAwaitUsing(builder, "__cmd");
+                }
                 commandSource = connName;
                 break;
             }
@@ -496,6 +506,10 @@ internal static class AccessorSourceBuilder
                     builder.Indent().Append("if (").Append(connectionExpression).Append(".State == global::System.Data.ConnectionState.Closed) ").Append(connectionExpression).Append(".Open();").NewLine();
                 }
                 builder.Indent().Append(cmdKeyword).Append(" __cmd = ").Append(connectionExpression).Append(".CreateCommand();").NewLine();
+                if (awaitUsing)
+                {
+                    EmitAwaitUsing(builder, "__cmd");
+                }
                 builder.Indent().Append("__cmd.Transaction = ").Append(txName).Append(";").NewLine();
                 commandSource = connectionExpression;
                 break;
@@ -505,8 +519,12 @@ internal static class AccessorSourceBuilder
                 var providerCallExpression = providerName is null
                     ? "this.__dbProvider.CreateConnection()"
                     : $"this.__providerSelector.GetProvider({CodeExpressionHelper.StringLiteral(providerName)}).CreateConnection()";
-                var connKeyword = isReader ? "var" : "using var";
+                var connKeyword = isReader || isAsync ? "var" : "using var";
                 builder.Indent().Append(connKeyword).Append(" __connection = ").Append(providerCallExpression).Append(";").NewLine();
+                if (awaitUsing)
+                {
+                    EmitAwaitUsing(builder, "__connection");
+                }
                 if (isReader)
                 {
                     builder.Indent().Append("global::System.Data.Common.DbCommand? __cmd = null;").NewLine();
@@ -528,6 +546,10 @@ internal static class AccessorSourceBuilder
                 else
                 {
                     builder.Indent().Append(cmdKeyword).Append(" __cmd = __connection.CreateCommand();").NewLine();
+                    if (awaitUsing)
+                    {
+                        EmitAwaitUsing(builder, "__cmd");
+                    }
                 }
                 commandSource = "__connection";
                 break;
@@ -1093,7 +1115,8 @@ internal static class AccessorSourceBuilder
                 builder.Indent().Append("return __list;").NewLine();
                 break;
             case ReturnShape.TaskList:
-                builder.Indent().Append("using var __reader = await __cmd.ExecuteReaderAsync(").Append(QueryReaderBehavior(singleRow: false)).Append(", ").Append(cancellationExpression).Append(").ConfigureAwait(false);").NewLine();
+                builder.Indent().Append("var __reader = await __cmd.ExecuteReaderAsync(").Append(QueryReaderBehavior(singleRow: false)).Append(", ").Append(cancellationExpression).Append(").ConfigureAwait(false);").NewLine();
+                EmitAwaitUsing(builder, "__reader");
                 builder.Indent().Append("var __list = new global::System.Collections.Generic.List<").Append(method.ElementTypeFullName!).Append(">();").NewLine();
                 builder.Indent().Append("if (await __reader.ReadAsync(").Append(cancellationExpression).Append(").ConfigureAwait(false))").NewLine();
                 builder.BeginScope();
@@ -1119,7 +1142,8 @@ internal static class AccessorSourceBuilder
                 builder.EndScope();
                 break;
             case ReturnShape.AsyncEnumerable:
-                builder.Indent().Append("using var __reader = await __cmd.ExecuteReaderAsync(").Append(QueryReaderBehavior(singleRow: false)).Append(", ").Append(cancellationExpression).Append(").ConfigureAwait(false);").NewLine();
+                builder.Indent().Append("var __reader = await __cmd.ExecuteReaderAsync(").Append(QueryReaderBehavior(singleRow: false)).Append(", ").Append(cancellationExpression).Append(").ConfigureAwait(false);").NewLine();
+                EmitAwaitUsing(builder, "__reader");
                 builder.Indent().Append("if (await __reader.ReadAsync(").Append(cancellationExpression).Append(").ConfigureAwait(false))").NewLine();
                 builder.BeginScope();
                 builder.Indent().Append("var __o = ").Append(ordinalFactory).Append(";").NewLine();
@@ -1141,7 +1165,8 @@ internal static class AccessorSourceBuilder
                 break;
             case ReturnShape.TaskScalar:
             case ReturnShape.ValueTaskScalar:
-                builder.Indent().Append("using var __reader = await __cmd.ExecuteReaderAsync(").Append(QueryReaderBehavior(singleRow: true)).Append(", ").Append(cancellationExpression).Append(").ConfigureAwait(false);").NewLine();
+                builder.Indent().Append("var __reader = await __cmd.ExecuteReaderAsync(").Append(QueryReaderBehavior(singleRow: true)).Append(", ").Append(cancellationExpression).Append(").ConfigureAwait(false);").NewLine();
+                EmitAwaitUsing(builder, "__reader");
                 builder.Indent().Append("if (await __reader.ReadAsync(").Append(cancellationExpression).Append(").ConfigureAwait(false))").NewLine();
                 builder.BeginScope();
                 builder.Indent().Append("var __o = ").Append(ordinalFactory).Append(";").NewLine();

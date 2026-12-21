@@ -1264,6 +1264,87 @@ public sealed class GeneratedCodeTests
     }
 
     [Fact]
+    public void AsyncProviderExecuteEmitsAwaitUsingForConnectionAndCommand()
+    {
+        const string source = """
+            using System.Threading;
+            using System.Threading.Tasks;
+            using Smart.Data.Accessor.Attributes;
+
+            [DataAccessor]
+            internal sealed partial class Accessor
+            {
+                [Execute]
+                public partial Task<int> DeleteAsync(CancellationToken cancel = default);
+            }
+            """;
+
+        var text = GeneratorTestHelper.Run(source, ("Accessor.DeleteAsync", "delete from T")).AllGeneratedText;
+
+        Assert.Contains("var __connection = this.__dbProvider.CreateConnection();", text, StringComparison.Ordinal);
+        Assert.Contains("await using var __connectionDisposer = global::System.Threading.Tasks.TaskAsyncEnumerableExtensions.ConfigureAwait(__connection, false);", text, StringComparison.Ordinal);
+        Assert.Contains("var __cmd = __connection.CreateCommand();", text, StringComparison.Ordinal);
+        Assert.Contains("await using var __cmdDisposer = global::System.Threading.Tasks.TaskAsyncEnumerableExtensions.ConfigureAwait(__cmd, false);", text, StringComparison.Ordinal);
+        Assert.DoesNotContain("using var __connection =", text, StringComparison.Ordinal);
+        Assert.DoesNotContain("using var __cmd =", text, StringComparison.Ordinal);
+        var idxDisposer = text.IndexOf("await using var __connectionDisposer", StringComparison.Ordinal);
+        var idxOpen = text.IndexOf("await __connection.OpenAsync(", StringComparison.Ordinal);
+        Assert.True((idxDisposer >= 0) && (idxOpen > idxDisposer));
+    }
+
+    [Fact]
+    public void AsyncQueryListEmitsAwaitUsingForReader()
+    {
+        const string source = """
+            using System.Collections.Generic;
+            using System.Data.Common;
+            using System.Threading;
+            using System.Threading.Tasks;
+            using Smart.Data.Accessor.Attributes;
+
+            internal sealed class Row { public long Id { get; set; } }
+
+            [DataAccessor]
+            internal sealed partial class Accessor
+            {
+                [Query]
+                public partial Task<IReadOnlyList<Row>> ListAsync(DbConnection con, CancellationToken cancel = default);
+            }
+            """;
+
+        var text = GeneratorTestHelper.Run(source, ("Accessor.ListAsync", "select Id from T")).AllGeneratedText;
+
+        Assert.Contains("var __reader = await __cmd.ExecuteReaderAsync(", text, StringComparison.Ordinal);
+        Assert.Contains("await using var __readerDisposer = global::System.Threading.Tasks.TaskAsyncEnumerableExtensions.ConfigureAwait(__reader, false);", text, StringComparison.Ordinal);
+        Assert.DoesNotContain("using var __reader =", text, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public void SyncProviderQueryListEmitsUsingForConnectionCommandAndReader()
+    {
+        const string source = """
+            using System.Collections.Generic;
+            using Smart.Data.Accessor.Attributes;
+
+            internal sealed class Row { public long Id { get; set; } }
+
+            [DataAccessor]
+            internal sealed partial class Accessor
+            {
+                [Query]
+                public partial IReadOnlyList<Row> List();
+            }
+            """;
+
+        var text = GeneratorTestHelper.Run(source, ("Accessor.List", "select Id from T")).AllGeneratedText;
+
+        Assert.Contains("using var __connection = this.__dbProvider.CreateConnection();", text, StringComparison.Ordinal);
+        Assert.Contains("using var __cmd = __connection.CreateCommand();", text, StringComparison.Ordinal);
+        Assert.Contains("using var __reader = __cmd.ExecuteReader(", text, StringComparison.Ordinal);
+        Assert.DoesNotContain("await using", text, StringComparison.Ordinal);
+    }
+
+    [Fact]
     public void QueryFirstEmitsSingleReadAndDefault()
     {
         const string source = """
