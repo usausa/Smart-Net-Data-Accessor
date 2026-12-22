@@ -4,7 +4,7 @@ using System.Diagnostics.CodeAnalysis;
 
 // Inline 2-way SQL: the constructor argument is processed by the same 2-way SQL pipeline as a
 // .sql additional file (bind markers /*@ */, conditional blocks /*% */, /*!using*/ directives).
-// The execution-kind attribute ([Execute] / [ExecuteScalar] / [Query] / [QueryFirst] /
+// The execution-kind attribute ([Execute] / [ExecuteScalar] / [Query] / [QueryFirstOrDefault] /
 // [ExecuteReader]) is still required — command-source attributes never default it.
 [ExcludeFromCodeCoverage]
 [AttributeUsage(AttributeTargets.Method)]

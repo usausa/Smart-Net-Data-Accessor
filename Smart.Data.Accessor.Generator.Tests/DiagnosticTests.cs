@@ -709,6 +709,152 @@ public partial class DiagnosticTests
         Assert.Contains(diagnostics, static x => x.Id == "SDA0312");
     }
 
+    [Fact]
+    public void Sda0313CollectionReturnEmitsErrorAndThrowingImplementation()
+    {
+        const string source = """
+            using System.Collections.Generic;
+            using System.Runtime.CompilerServices;
+            using System.Threading;
+            using System.Threading.Tasks;
+            using Smart.Data.Accessor.Attributes;
+
+            internal sealed class Row { public long Id { get; set; } }
+
+            [DataAccessor]
+            internal sealed partial class Accessor
+            {
+                [QueryFirstOrDefault]
+                public partial List<Row> QueryList();
+
+                [QueryFirstOrDefault]
+                public partial Task<List<Row>> QueryListAsync();
+
+                [QueryFirstOrDefault]
+                public partial IEnumerable<Row> QueryEnumerable();
+
+                [QueryFirstOrDefault]
+                public partial IAsyncEnumerable<Row> QueryAsyncEnumerable([EnumeratorCancellation] CancellationToken cancel = default);
+            }
+            """;
+
+        var result = GeneratorTestHelper.GetProblemIds(
+            source,
+            ("Accessor.QueryList", "select Id from T"),
+            ("Accessor.QueryListAsync", "select Id from T"),
+            ("Accessor.QueryEnumerable", "select Id from T"),
+            ("Accessor.QueryAsyncEnumerable", "select Id from T"));
+
+        Assert.Equal(4, result.Count);
+        Assert.All(result, static x => Assert.Equal("SDA0313", x));
+    }
+
+    [Fact]
+    public void Sda0314NonNullableReturnEmitsWarning()
+    {
+        const string source = """
+            using System.Threading.Tasks;
+            using Smart.Data.Accessor.Attributes;
+
+            internal sealed class Row { public long Id { get; set; } }
+
+            [DataAccessor]
+            internal sealed partial class Accessor
+            {
+                [QueryFirstOrDefault]
+                public partial Row First();
+
+                [QueryFirstOrDefault]
+                public partial Task<Row> FirstAsync();
+            }
+            """;
+
+        var result = GeneratorTestHelper.GetProblemIds(source, ("Accessor.First", "select Id from T"), ("Accessor.FirstAsync", "select Id from T"));
+
+        Assert.Equal(2, result.Count);
+        Assert.All(result, static x => Assert.Equal("SDA0314", x));
+    }
+
+    [Fact]
+    public void Sda0314NullableOrObliviousReturnEmitsNoDiagnostic()
+    {
+        const string source = """
+            using System.Threading.Tasks;
+            using Smart.Data.Accessor.Attributes;
+
+            internal sealed class Row { public long Id { get; set; } }
+
+            [DataAccessor]
+            internal sealed partial class Accessor
+            {
+                [QueryFirstOrDefault]
+                public partial Row? First();
+
+                [QueryFirstOrDefault]
+                public partial Task<Row?> FirstAsync();
+
+            #nullable disable
+                [QueryFirstOrDefault]
+                public partial Row FirstOblivious();
+            #nullable restore
+            }
+            """;
+
+        var result = GeneratorTestHelper.GetProblemIds(
+            source,
+            ("Accessor.First", "select Id from T"),
+            ("Accessor.FirstAsync", "select Id from T"),
+            ("Accessor.FirstOblivious", "select Id from T"));
+
+        Assert.Empty(result);
+    }
+
+    [Fact]
+    public void Sda0314ValueTypeReturnEmitsNoDiagnostic()
+    {
+        const string source = """
+            using Smart.Data.Accessor.Attributes;
+
+            internal struct Row { public long Id { get; set; } }
+
+            [DataAccessor]
+            internal sealed partial class Accessor
+            {
+                [QueryFirstOrDefault]
+                public partial Row First();
+            }
+            """;
+
+        var result = GeneratorTestHelper.GetProblemIds(source, ("Accessor.First", "select Id from T"));
+
+        Assert.Empty(result);
+    }
+
+    [Fact]
+    public void QueryFirstHasNoReturnShapeCheck()
+    {
+        const string source = """
+            using System.Collections.Generic;
+            using Smart.Data.Accessor.Attributes;
+
+            internal sealed class Row { public long Id { get; set; } }
+
+            [DataAccessor]
+            internal sealed partial class Accessor
+            {
+                [QueryFirst]
+                public partial Row First();
+
+                [QueryFirst]
+                public partial List<Row> QueryList();
+            }
+            """;
+
+        var result = GeneratorTestHelper.GetProblemIds(source, ("Accessor.First", "select Id from T"), ("Accessor.QueryList", "select Id from T"));
+
+        Assert.Empty(result);
+    }
+
     // ------------------------------------------------------------
     // SQL file
     // ------------------------------------------------------------
@@ -855,6 +1001,51 @@ public partial class DiagnosticTests
 
         // Assert
         Assert.Contains(diagnostics, static x => x.Id == "SDA0510");
+    }
+
+    [Fact]
+    public void Sda0510VerbatimParameterNameIsReferenced()
+    {
+        const string source = """
+            using Smart.Data.Accessor.Attributes;
+
+            [DataAccessor]
+            internal sealed partial class Accessor
+            {
+                [Execute]
+                public partial int Update(int @class, string @base);
+            }
+            """;
+
+        var result = GeneratorTestHelper.GetProblemIds(source, ("Accessor.Update", "update T set Class = /*@ @class */1 where /*# @base */Id = 1"));
+
+        Assert.Empty(result);
+    }
+
+    [Fact]
+    public void Sda0510ConnectionAndTransactionAreNotReported()
+    {
+        const string source = """
+            using System.Data.Common;
+            using Smart.Data.Accessor.Attributes;
+
+            [DataAccessor]
+            internal sealed partial class Accessor
+            {
+                [Execute]
+                public partial int UpdateWithConnection(DbConnection con, int id);
+
+                [Execute]
+                public partial int UpdateWithTransaction(DbTransaction tx, int id);
+            }
+            """;
+
+        var result = GeneratorTestHelper.GetProblemIds(
+            source,
+            ("Accessor.UpdateWithConnection", "update T set A = 1 where Id = /*@ id */1"),
+            ("Accessor.UpdateWithTransaction", "update T set A = 1 where Id = /*@ id */1"));
+
+        Assert.Empty(result);
     }
 
     [Fact]
@@ -1920,6 +2111,227 @@ public partial class DiagnosticTests
         Assert.Contains("SDA0508", result);
         Assert.DoesNotContain("CS1061", result);
         Assert.DoesNotContain("CS8795", result);
+    }
+
+    [Fact]
+    public void Sda0507CallIsNotBoundToProperty()
+    {
+        const string source = """
+            using Smart.Data.Accessor.Attributes;
+
+            public sealed class Param
+            {
+                public int Code { get; set; }
+            }
+
+            [DataAccessor]
+            internal sealed partial class Accessor
+            {
+                [Execute]
+                public partial int Delete(Param parameter);
+            }
+            """;
+
+        var result = GeneratorTestHelper.GetProblemIds(source, ("Accessor.Delete", "delete from Data where Code = /*@ Code() */0"));
+
+        Assert.Contains("SDA0507", result);
+        Assert.DoesNotContain(result, static x => x.StartsWith("CS", StringComparison.Ordinal));
+    }
+
+    [Fact]
+    public void Sda0511PropertyOfTwoParametersEmitsErrorAndThrowingImplementation()
+    {
+        const string source = """
+            using Smart.Data.Accessor.Attributes;
+
+            public sealed class Param
+            {
+                public int Code { get; set; }
+            }
+
+            [DataAccessor]
+            internal sealed partial class Accessor
+            {
+                [Execute]
+                public partial int Delete(Param first, Param second);
+            }
+            """;
+
+        var result = GeneratorTestHelper.GetProblemIds(source, ("Accessor.Delete", "delete from Data where Code = /*@ Code */0 and A = /*@ first.Code */0 and B = /*@ second.Code */0"));
+
+        Assert.Contains("SDA0511", result);
+        Assert.DoesNotContain("SDA0507", result);
+        Assert.DoesNotContain(result, static x => x.StartsWith("CS", StringComparison.Ordinal));
+    }
+
+    [Fact]
+    public void Sda0511InlineSqlPropertyOfTwoParametersEmitsErrorAndThrowingImplementation()
+    {
+        const string source = """
+            using Smart.Data.Accessor.Attributes;
+
+            public sealed class Param
+            {
+                public int Code { get; set; }
+            }
+
+            [DataAccessor]
+            internal sealed partial class Accessor
+            {
+                [Execute]
+                [Sql("delete from Data where Code = /*@ Code */0 and A = /*@ first.Code */0 and B = /*@ second.Code */0")]
+                public partial int Delete(Param first, Param second);
+            }
+            """;
+
+        var result = GeneratorTestHelper.GetProblemIds(source);
+
+        Assert.Contains("SDA0511", result);
+        Assert.DoesNotContain("SDA0507", result);
+        Assert.DoesNotContain(result, static x => x.StartsWith("CS", StringComparison.Ordinal));
+    }
+
+    [Fact]
+    public void Sda0511PragmaMemberResolvesPropertyOfTwoParameters()
+    {
+        const string source = """
+            using Smart.Data.Accessor.Attributes;
+
+            namespace App
+            {
+                public static class Consts
+                {
+                    public static int Code => 1;
+                }
+            }
+
+            public sealed class Param
+            {
+                public int Code { get; set; }
+            }
+
+            [DataAccessor]
+            internal sealed partial class Accessor
+            {
+                [Execute]
+                public partial int Delete(Param first, Param second);
+            }
+            """;
+
+        var result = GeneratorTestHelper.GetProblemIds(source, ("Accessor.Delete", "/*!helper App.Consts */ delete from Data where Code = /*@ Code */0 and A = /*@ first.Code */0 and B = /*@ second.Code */0"));
+
+        Assert.Empty(result);
+    }
+
+    [Fact]
+    public void Sda0512PragmaMemberConflictsWithPropertyEmitsErrorAndThrowingImplementation()
+    {
+        const string source = """
+            using Smart.Data.Accessor.Attributes;
+
+            namespace App
+            {
+                public static class Consts
+                {
+                    public static int Code => 1;
+                }
+            }
+
+            public sealed class Param
+            {
+                public int Code { get; set; }
+            }
+
+            [DataAccessor]
+            internal sealed partial class Accessor
+            {
+                [Execute]
+                public partial int Delete(Param parameter);
+            }
+            """;
+
+        var result = GeneratorTestHelper.GetProblemIds(source, ("Accessor.Delete", "/*!helper App.Consts */ delete from Data where Code = /*@ Code */0"));
+
+        Assert.Contains("SDA0512", result);
+        Assert.DoesNotContain(result, static x => x.StartsWith("CS", StringComparison.Ordinal));
+    }
+
+    [Fact]
+    public void Sda0512PragmaTypeDoesNotConflictWithProperty()
+    {
+        const string source = """
+            using Smart.Data.Accessor.Attributes;
+
+            namespace App.Models
+            {
+                public enum Status
+                {
+                    Active,
+                    Inactive
+                }
+
+                public sealed class Address
+                {
+                    public string? City { get; set; }
+                }
+
+                public sealed class Param
+                {
+                    public Status Status { get; set; }
+
+                    public Address? Address { get; set; }
+                }
+            }
+
+            [DataAccessor]
+            internal sealed partial class Accessor
+            {
+                [Execute]
+                public partial int Delete(App.Models.Param parameter);
+            }
+            """;
+
+        var result = GeneratorTestHelper.GetProblemIds(source, ("Accessor.Delete", "/*!using App.Models */ delete from Data where Status = /*@ Status */0 and City = /*@ Address.City */'a' /*% if (parameter.Status == Status.Active) { */ and Active = 1 /*% } */"));
+
+        Assert.Empty(result);
+    }
+
+    [Fact]
+    public void Sda0512PragmaTypeStaticMemberConflictsWithPropertyPath()
+    {
+        const string source = """
+            using Smart.Data.Accessor.Attributes;
+
+            namespace App.Models
+            {
+                public static class Limit
+                {
+                    public static int Max => 10;
+                }
+            }
+
+            public sealed class Range
+            {
+                public int Max { get; set; }
+            }
+
+            public sealed class Param
+            {
+                public Range? Limit { get; set; }
+            }
+
+            [DataAccessor]
+            internal sealed partial class Accessor
+            {
+                [Execute]
+                public partial int Delete(Param parameter);
+            }
+            """;
+
+        var result = GeneratorTestHelper.GetProblemIds(source, ("Accessor.Delete", "/*!using App.Models */ delete from Data where Rows < /*@ Limit.Max */0"));
+
+        Assert.Contains("SDA0512", result);
+        Assert.DoesNotContain(result, static x => x.StartsWith("CS", StringComparison.Ordinal));
     }
 
     [Fact]

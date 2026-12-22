@@ -272,8 +272,8 @@ public sealed class AnsiQueryBuilderTests
             internal sealed partial class Accessor
             {
                 [SelectSingle(typeof(Entity), Table = "Users")]
-                [QueryFirst]
-                public partial Entity Get(long id);
+                [QueryFirstOrDefault]
+                public partial Entity? Get(long id);
             }
             """;
 

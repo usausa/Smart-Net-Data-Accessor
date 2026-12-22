@@ -92,8 +92,8 @@ public sealed class ProviderOperationBuilderTests
             internal sealed partial class Accessor
             {
                 [{{attributePrefix}}SelectSingle(typeof(Entity), Table = "Data")]
-                [QueryFirst]
-                public partial Entity Get(int id);
+                [QueryFirstOrDefault]
+                public partial Entity? Get(int id);
             }
             """;
         AssertCommandText(GeneratorTestHelper.Run(source).AllGeneratedText, expected);

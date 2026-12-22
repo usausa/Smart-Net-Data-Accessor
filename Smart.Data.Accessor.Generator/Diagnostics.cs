@@ -471,6 +471,23 @@ internal static class Diagnostics
         defaultSeverity: DiagnosticSeverity.Info,
         isEnabledByDefault: true);
 
+    public static DiagnosticDescriptor QueryFirstOrDefaultReturnsCollection { get; } = new(
+        id: "SDA0313",
+        title: "[QueryFirstOrDefault] returns a collection",
+        messageFormat: "[QueryFirstOrDefault] must return a single row. method=[{0}], type=[{1}]",
+        category: "Usage",
+        defaultSeverity: DiagnosticSeverity.Error,
+        isEnabledByDefault: true,
+        customTags: DiagnosticTags.NotSuppressible);
+
+    public static DiagnosticDescriptor QueryFirstOrDefaultReturnsNonNullable { get; } = new(
+        id: "SDA0314",
+        title: "[QueryFirstOrDefault] return type is not nullable",
+        messageFormat: "[QueryFirstOrDefault] returns null when no row matches. method=[{0}], type=[{1}]",
+        category: "Usage",
+        defaultSeverity: DiagnosticSeverity.Warning,
+        isEnabledByDefault: true);
+
     // ==================================================================
     // SDA04xx — SQL-file resolution
     // ==================================================================
@@ -620,6 +637,24 @@ internal static class Diagnostics
         category: "Sql",
         defaultSeverity: DiagnosticSeverity.Info,
         isEnabledByDefault: true);
+
+    public static DiagnosticDescriptor ImplicitPropertyAmbiguous { get; } = new(
+        id: "SDA0511",
+        title: "SQL parameter is ambiguous",
+        messageFormat: "SQL parameter matches a property of more than one method parameter, and the method gets no implementation. method=[{0}], parameter=[{1}], candidates=[{2}]",
+        category: "Sql",
+        defaultSeverity: DiagnosticSeverity.Error,
+        isEnabledByDefault: true,
+        customTags: DiagnosticTags.NotSuppressible);
+
+    public static DiagnosticDescriptor ImplicitPropertyConflictsWithPragma { get; } = new(
+        id: "SDA0512",
+        title: "SQL parameter conflicts with a pragma",
+        messageFormat: "SQL parameter matches both a property of a method parameter and a name imported by a pragma, and the method gets no implementation. method=[{0}], parameter=[{1}], argument=[{2}]",
+        category: "Sql",
+        defaultSeverity: DiagnosticSeverity.Error,
+        isEnabledByDefault: true,
+        customTags: DiagnosticTags.NotSuppressible);
 
     // ==================================================================
     // SDA06xx — DI registration method

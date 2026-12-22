@@ -20,7 +20,7 @@ Install [Usa.Smart.Data.Accessor](https://www.nuget.org/packages/Usa.Smart.Data.
 
 Define a model and a data accessor. The accessor is a `partial class` marked `[DataAccessor]`;
 each data method is a `partial` method marked with an **execution-kind attribute**
-(`[Execute]` / `[ExecuteScalar]` / `[Query]` / `[QueryFirst]` / `[ExecuteReader]`).
+(`[Execute]` / `[ExecuteScalar]` / `[Query]` / `[QueryFirstOrDefault]` / `[ExecuteReader]`).
 
 ```csharp
 public sealed class DataEntity
@@ -98,6 +98,7 @@ The SQL files are **valid SQL as-is** (they run unchanged in your SQL tools); di
 | Directive | Meaning |
 | --- | --- |
 | `/*@ name */dummy` | Bind the method parameter `name`. The literal after the comment is a placeholder for tooling and is replaced at build time |
+| `/*@ Code */dummy` | With no method parameter of that name, bind the `Code` property of the object parameter (the same as `/*@ filter.Code */`) |
 | `/*% if (cond) { */ ... /*% } */` | Dynamic block — the condition is real C# over the method parameters, evaluated at runtime with zero string parsing |
 | `/*@ ids */(...)` | An `IEnumerable<T>` parameter expands to an IN list at runtime (empty lists become `(NULL)`) |
 | `/*# expr */dummy` | **Raw substitution** — the value of the C# expression becomes part of the SQL text itself (a sort column, `ASC` / `DESC`, ...), not a bound parameter |
@@ -111,6 +112,9 @@ WHERE Name LIKE /*@ name */'A%'
 /*% } */
 ORDER BY Id
 ```
+
+The conditions can call `IsNull` / `IsNotNull` / `IsEmpty` / `IsNotEmpty` / `Any` of
+`Smart.Data.Accessor.Scripts.ScriptHelper`, which every generated file imports.
 
 Static SQL (no dynamic blocks) is embedded as a single string literal — no `StringBuilder`, no runtime work.
 
@@ -197,7 +201,8 @@ public partial IReadOnlyList<DataEntity> QueryByTypeInline(int minType);
 Every data method combines two orthogonal choices:
 
 * **Execution kind (required)** — how the command runs: `[Execute]` (ExecuteNonQuery),
-  `[ExecuteScalar]`, `[Query]` (rows), `[QueryFirst]` (single row or null), `[ExecuteReader]` (raw reader).
+  `[ExecuteScalar]`, `[Query]` (rows), `[QueryFirstOrDefault]` (single row or null), `[ExecuteReader]` (raw reader).
+  `[QueryFirst]` is obsolete and works as `[QueryFirstOrDefault]`.
 * **Command source (optional)** — where the SQL comes from: SQL file (default), `[Sql("...")]` inline,
   `[DirectSql]` (runtime SQL string parameter), `[Procedure("name")]` (stored procedure),
   or a QueryBuilder attribute (`[Insert]` etc.).

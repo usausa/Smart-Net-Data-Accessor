@@ -105,4 +105,48 @@ public sealed class DynamicSqlTests
         Assert.NotNull(captured);
         Assert.Contains("(NULL)", captured, StringComparison.Ordinal);
     }
+
+    [Fact]
+    public void PropertyNameBindsPropertyOfObjectArgument()
+    {
+        using var con = new MockDbConnection();
+        con.SetupCommand(static cmd =>
+        {
+            cmd.Executing = static x =>
+            {
+                Assert.Equal("SELECT Id, Name, Type, Kind FROM Data WHERE Type = @p0 AND Name = @p1", x.CommandText);
+                Assert.Equal(2, x.Parameters.Count);
+                Assert.Equal(2, x.Parameters[0].Value);
+                Assert.Equal("Bob", x.Parameters[1].Value);
+            };
+            cmd.SetupResult(MockData.DataReader(
+                new DataEntity { Id = 5, Name = "Bob", Type = 2, Kind = DataType.Large }));
+        });
+
+        var accessor = new DynamicAccessor();
+        var list = accessor.QueryByFilter(con, new DataFilter { Type = 2, Name = "Bob" });
+
+        Assert.Single(list);
+    }
+
+    [Theory]
+    [InlineData(null, false)]
+    [InlineData("", false)]
+    [InlineData("Bob", true)]
+    public void ScriptHelperConditionSelectsBlock(string? name, bool filtered)
+    {
+        string? captured = null;
+        using var con = new MockDbConnection();
+        con.SetupCommand(cmd =>
+        {
+            cmd.Executing = x => captured = x.CommandText;
+            cmd.SetupResult(MockData.EmptyDataReader());
+        });
+
+        var accessor = new DynamicAccessor();
+        accessor.QueryByOptionalName(con, name);
+
+        Assert.NotNull(captured);
+        Assert.Equal(filtered, captured.Contains("WHERE Name = @p0", StringComparison.Ordinal));
+    }
 }

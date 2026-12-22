@@ -14,7 +14,7 @@ internal sealed partial class ProviderAsyncAccessor
     [Sql("SELECT Id, Name, Type, Kind FROM Data")]
     public partial Task<IReadOnlyList<DataEntity>> QueryAllAsync(CancellationToken cancel = default);
 
-    [QueryFirst]
+    [QueryFirstOrDefault]
     [Sql("SELECT Id, Name, Type, Kind FROM Data")]
     public partial Task<DataEntity?> QueryFirstAsync(CancellationToken cancel = default);
 }

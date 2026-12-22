@@ -36,7 +36,7 @@ guide use the Postgres implementation as the template. Reading the actual Postgr
 
 A Smart.Data.Accessor method is defined by two axes:
 
-- **A-group (execution kind)** — `[Execute]` / `[ExecuteScalar]` / `[Query]` / `[QueryFirst]` /
+- **A-group (execution kind)** — `[Execute]` / `[ExecuteScalar]` / `[Query]` / `[QueryFirstOrDefault]` /
   `[ExecuteReader]`. This is the **generation marker and it is mandatory** (a method with only a
   B-group attribute is an SDA0104 error).
 - **B-group (command source)** — where the SQL comes from: a `.sql` file (default), `[Sql]`,

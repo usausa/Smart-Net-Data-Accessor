@@ -115,22 +115,20 @@ internal static class AccessorSourceBuilder
         // Aggregate method directives into distinct using declarations at the start of the file.
         var aggregated = model.Methods
             .SelectMany(x => x.Usings)
+            .Append(new UsingDirective(true, "global::" + AccessorModelBuilder.ScriptHelperTypeName))
             .Distinct()
             .OrderBy(x => x.IsStatic ? 1 : 0)
             .ThenBy(x => x.Name, StringComparer.Ordinal)
             .ToList();
-        if (aggregated.Count > 0)
+        foreach (var usingDirective in aggregated)
         {
-            foreach (var usingDirective in aggregated)
-            {
-                builder.Indent()
-                    .Append(usingDirective.IsStatic ? "using static " : "using ")
-                    .Append(usingDirective.Name)
-                    .Append(";")
-                    .NewLine();
-            }
-            builder.NewLine();
+            builder.Indent()
+                .Append(usingDirective.IsStatic ? "using static " : "using ")
+                .Append(usingDirective.Name)
+                .Append(";")
+                .NewLine();
         }
+        builder.NewLine();
 
         if (!String.IsNullOrEmpty(model.Namespace))
         {

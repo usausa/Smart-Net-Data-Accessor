@@ -11,6 +11,6 @@ internal sealed partial class QueryAccessor
     [Query]
     public partial IReadOnlyList<DataEntity> QueryAll(DbConnection con);
 
-    [QueryFirst]
+    [QueryFirstOrDefault]
     public partial DataEntity? QueryFirst(DbConnection con);
 }

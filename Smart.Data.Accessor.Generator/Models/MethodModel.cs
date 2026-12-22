@@ -34,7 +34,7 @@ internal enum MethodType
 {
     Execute,        // [Execute] — ExecuteNonQuery(int/void/Task…)
     ExecuteScalar,  // [ExecuteScalar] — ExecuteScalar(任意のスカラー T)
-    Query,          // [Query]/[QueryFirst] — 行を返す(list / 単一 / enumerable)
+    Query,          // [Query]/[QueryFirstOrDefault] — 行を返す(list / 単一 / enumerable)
     ExecuteReader   // [ExecuteReader] — DbDataReader を返す
 }
 
@@ -101,4 +101,5 @@ internal sealed record MethodModel(
     // the ExecuteReader(Async) call (Pattern A combines with the connection-state behavior).
     int? ReaderBehavior = null,
     string Signature = "",
-    EquatableArray<PendingReference> PendingReferences = default);
+    EquatableArray<PendingReference> PendingReferences = default,
+    EquatableArray<ImplicitBinding> ImplicitBindings = default);

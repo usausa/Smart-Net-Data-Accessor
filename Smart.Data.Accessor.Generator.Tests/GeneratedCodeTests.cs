@@ -64,6 +64,28 @@ public sealed class GeneratedCodeTests
     }
 
     [Fact]
+    public void ScriptHelperIsImportedByDefault()
+    {
+        const string source = """
+            using Smart.Data.Accessor.Attributes;
+
+            [DataAccessor]
+            internal sealed partial class Accessor
+            {
+                [Execute]
+                public partial int Touch(string? name, int? id);
+            }
+            """;
+        var sql = ("Accessor.Touch", "update Data set Touched = /*@ IsNull(name) ? 0 : 1 */0 where Id = /*@ id */0 /*% if (IsNotEmpty(name)) { */ and Name = /*@ name */'a' /*% } */");
+
+        var text = GeneratorTestHelper.Run(source, sql).AllGeneratedText;
+
+        Assert.Contains("using static global::Smart.Data.Accessor.Scripts.ScriptHelper;", text, StringComparison.Ordinal);
+        Assert.Contains("if (IsNotEmpty(name)) {", text, StringComparison.Ordinal);
+        Assert.Empty(GeneratorTestHelper.GetProblemIds(source, sql));
+    }
+
+    [Fact]
     public void OutputDirectionParameterInTwoWaySqlEmitsAddOutParameter()
     {
         // [Direction(Output)] is allowed on [Execute] (not only [Procedure]). An OUT
@@ -1345,7 +1367,7 @@ public sealed class GeneratedCodeTests
     }
 
     [Fact]
-    public void QueryFirstEmitsSingleReadAndDefault()
+    public void QueryFirstOrDefaultEmitsSingleReadAndDefault()
     {
         const string source = """
             using System.Data.Common;
@@ -1356,7 +1378,7 @@ public sealed class GeneratedCodeTests
             [DataAccessor]
             internal sealed partial class Accessor
             {
-                [QueryFirst]
+                [QueryFirstOrDefault]
                 public partial Row? First(DbConnection con);
             }
             """;
@@ -1365,6 +1387,29 @@ public sealed class GeneratedCodeTests
 
         Assert.Contains("if (__reader.Read())", text, StringComparison.Ordinal);
         Assert.Contains("return default!;", text, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public void QueryFirstEmitsSameCodeAsQueryFirstOrDefault()
+    {
+        const string source = """
+            using System.Data.Common;
+            using Smart.Data.Accessor.Attributes;
+
+            internal sealed class Row { public long Id { get; set; } }
+
+            [DataAccessor]
+            internal sealed partial class Accessor
+            {
+                [QueryFirstOrDefault]
+                public partial Row? First(DbConnection con);
+            }
+            """;
+
+        var expected = GeneratorTestHelper.Run(source, ("Accessor.First", "select Id from T")).AllGeneratedText;
+        var actual = GeneratorTestHelper.Run(source.Replace("[QueryFirstOrDefault]", "[QueryFirst]", StringComparison.Ordinal), ("Accessor.First", "select Id from T")).AllGeneratedText;
+
+        Assert.Equal(expected, actual);
     }
 
     [Fact]

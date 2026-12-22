@@ -31,7 +31,7 @@
 
 Smart.Data.Accessor のメソッドは 2 軸で決まる。
 
-- **A 群（実行種別）** … `[Execute]` / `[ExecuteScalar]` / `[Query]` / `[QueryFirst]` / `[ExecuteReader]`。
+- **A 群（実行種別）** … `[Execute]` / `[ExecuteScalar]` / `[Query]` / `[QueryFirstOrDefault]` / `[ExecuteReader]`。
   **生成マーカーであり必須**（B 群だけのメソッドは SDA0104 Error）。
 - **B 群（コマンドソース）** … SQL をどこから得るか。`.sql` ファイル（既定）／`[Sql]`／`[DirectSql]`／
   `[Procedure]`／**QueryBuilder 属性（本ガイドの拡張点）**。

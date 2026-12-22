@@ -29,7 +29,7 @@ internal sealed partial class BuilderAccessor
     public partial IReadOnlyList<DataEntity> SelectAll(DbConnection con);
 
     [SelectSingle(typeof(DataEntity), Table = "Data")]
-    [QueryFirst]
+    [QueryFirstOrDefault]
     public partial DataEntity? Find(DbConnection con, long id);
 
     // Parameter mode (no entity type): columns derived from the value parameters.

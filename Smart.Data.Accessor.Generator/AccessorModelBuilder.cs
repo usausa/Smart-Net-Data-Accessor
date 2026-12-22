@@ -25,6 +25,7 @@ using SourceGenerateHelper;
 internal static class AccessorModelBuilder
 {
     internal const string DataAccessorAttributeName = "Smart.Data.Accessor.Attributes.DataAccessorAttribute";
+    internal const string ScriptHelperTypeName = "Smart.Data.Accessor.Scripts.ScriptHelper";
     private const string ExecuteAttributeName = "Smart.Data.Accessor.Attributes.ExecuteAttribute";
     private const string ExecuteScalarAttributeName = "Smart.Data.Accessor.Attributes.ExecuteScalarAttribute";
     private const string ExecuteReaderAttributeName = "Smart.Data.Accessor.Attributes.ExecuteReaderAttribute";
@@ -33,6 +34,7 @@ internal static class AccessorModelBuilder
     private const string ReaderBehaviorAttributeName = "Smart.Data.Accessor.Attributes.ReaderBehaviorAttribute";
     private const string QueryAttributeName = "Smart.Data.Accessor.Attributes.QueryAttribute";
     private const string QueryFirstAttributeName = "Smart.Data.Accessor.Attributes.QueryFirstAttribute";
+    private const string QueryFirstOrDefaultAttributeName = "Smart.Data.Accessor.Attributes.QueryFirstOrDefaultAttribute";
     private const string NameAttributeName = "Smart.Data.Accessor.Attributes.NameAttribute";
     private const string IgnoreAttributeName = "Smart.Data.Accessor.Attributes.IgnoreAttribute";
     private const string NotNullColumnAttributeName = "Smart.Data.Accessor.Attributes.NotNullColumnAttribute";
@@ -244,8 +246,9 @@ internal static class AccessorModelBuilder
             }
 
             var pendingReferences = new List<PendingReference>();
+            var implicitBindings = new List<ImplicitBinding>();
             var (code, staticSql, staticParam, outputBindings, methodUsings) =
-                BuildSqlEmitCode(diagnostics, pendingReferences, method.Name, method.Location, method.Parameters, sql, method.BindMarker);
+                BuildSqlEmitCode(diagnostics, pendingReferences, implicitBindings, method.Name, method.Location, method.Parameters, sql, method.BindMarker);
             keptMethods.Add(method with
             {
                 SqlEmitCode = code,
@@ -253,7 +256,8 @@ internal static class AccessorModelBuilder
                 StaticParameterCode = staticParam,
                 OutputBindings = new(outputBindings),
                 Usings = new(methodUsings),
-                PendingReferences = new(pendingReferences)
+                PendingReferences = new(pendingReferences),
+                ImplicitBindings = new(implicitBindings)
             });
         }
 
@@ -346,6 +350,8 @@ internal static class AccessorModelBuilder
             ReportUndefinedEnumValue(diagnostics, attribute, "TypeMap", value, classSymbol.Locations.FirstOrDefault());
         }
 
+        var injectNames = CollectInjectNames(classSymbol);
+
         // データメソッドの宣言と属性を検証し、実装に必要なモデルを構築する。
         // Validate data method declarations and attributes, building models for implementation.
         var methods = new List<MethodModel>();
@@ -392,6 +398,7 @@ internal static class AccessorModelBuilder
             ExpressionSyntax? inlineSqlArgument = null;
             int? readerBehavior = null;
             var isDirectSql = false;
+            var isQueryFirstOrDefault = false;
             var executionKindCount = 0;
             foreach (var attribute in member.GetAttributes())
             {
@@ -418,6 +425,12 @@ internal static class AccessorModelBuilder
                 else if ((fullName == QueryAttributeName) || (fullName == QueryFirstAttributeName))
                 {
                     methodType = MethodType.Query;
+                    executionKindCount++;
+                }
+                else if (fullName == QueryFirstOrDefaultAttributeName)
+                {
+                    methodType = MethodType.Query;
+                    isQueryFirstOrDefault = true;
                     executionKindCount++;
                 }
                 else if (IsQueryBuilderAttribute(attribute.AttributeClass))
@@ -624,6 +637,7 @@ internal static class AccessorModelBuilder
             // Prefer method settings over shared defaults and model argument types, conversions, and directions.
             ReportInvalidNamingValue(diagnostics, member.GetAttributes());
             var methodNaming = NamingAttributeHelper.Resolve(member.GetAttributes()) ?? classNaming ?? NamingConvention.None;
+            var isTwoWaySql = (procedureName is null) && !isDirectSql && (builder is null);
 
             var parameters = member.Parameters.Select(x =>
             {
@@ -790,6 +804,14 @@ internal static class AccessorModelBuilder
                 // SDA0508: candidates for the first member of /*@ arg.Member */ (fields / properties / events the accessor can reference).
                 var memberNames = CollectMemberNames(compilation, classSymbol, x.Type);
 
+                var implicitNames = default(EquatableArray<string>);
+                var implicitPathNames = default(EquatableArray<string>);
+                var implicitStaticMembers = default(EquatableArray<string>);
+                if (isTwoWaySql && (x.RefKind != RefKind.Out) && IsPocoParameter(x.Type))
+                {
+                    (implicitNames, implicitPathNames, implicitStaticMembers) = CollectImplicitNames(compilation, classSymbol, member, (INamedTypeSymbol)x.Type, injectNames);
+                }
+
                 return new ParameterModel(
                     x.Name,
                     x.Type.ToDisplayString(SymbolDisplayFormat.FullyQualifiedFormat),
@@ -810,7 +832,10 @@ internal static class AccessorModelBuilder
                     converterDbName,
                     converterClrName,
                     pocoProperties is { } pp ? new EquatableArray<PocoBindProperty>(pp) : (EquatableArray<PocoBindProperty>?)null,
-                    new EquatableArray<string>(memberNames));
+                    new EquatableArray<string>(memberNames),
+                    implicitNames,
+                    implicitPathNames,
+                    implicitStaticMembers);
             }).ToList();
 
             // 接続の供給元と実行時設定を決め、戻り値の形と結果マッピングを検証する。
@@ -850,6 +875,27 @@ internal static class AccessorModelBuilder
             {
                 diagnostics.Add(new DiagnosticInfo(Diagnostics.UnsupportedReturn, member.Locations.FirstOrDefault(), member.Name, member.ReturnType.ToDisplayString()));
                 continue;
+            }
+
+            if (isQueryFirstOrDefault)
+            {
+                if (shape is ReturnShape.List or ReturnShape.TaskList or ReturnShape.IteratorEnumerable or ReturnShape.AsyncEnumerable)
+                {
+                    diagnostics.Add(new DiagnosticInfo(
+                        Diagnostics.QueryFirstOrDefaultReturnsCollection,
+                        member.Locations.FirstOrDefault(),
+                        member.Name,
+                        member.ReturnType.ToDisplayString()));
+                    continue;
+                }
+                if (entitySymbol is { IsReferenceType: true, NullableAnnotation: NullableAnnotation.NotAnnotated })
+                {
+                    diagnostics.Add(new DiagnosticInfo(
+                        Diagnostics.QueryFirstOrDefaultReturnsNonNullable,
+                        member.Locations.FirstOrDefault(),
+                        member.Name,
+                        member.ReturnType.ToDisplayString()));
+                }
             }
 
             // SDA0302: Execute has a restricted set of return types.
@@ -1097,11 +1143,13 @@ internal static class AccessorModelBuilder
             // Parse inline SQL here while its syntax is available for precise diagnostics.
             // 正確な診断位置を得るため、構文情報がある段階でインライン SQL を解析する。
             var pendingReferences = new List<PendingReference>();
+            var implicitBindings = new List<ImplicitBinding>();
             if (inlineSql is not null)
             {
                 var (inlineCode, inlineStaticSql, inlineStaticParam, inlineOutputs, inlineUsings) = BuildSqlEmitCode(
                     diagnostics,
                     pendingReferences,
+                    implicitBindings,
                     member.Name,
                     inlineSqlLocation,
                     parameters,
@@ -1158,7 +1206,8 @@ internal static class AccessorModelBuilder
                 inlineSqlLocation,
                 readerBehavior,
                 GetImplementationSignature(member),
-                pendingReferences.ToArray()));
+                pendingReferences.ToArray(),
+                implicitBindings.ToArray()));
         }
 
         var fallbacks = new List<string>();
@@ -1359,28 +1408,103 @@ internal static class AccessorModelBuilder
         }
     }
 
+    private static HashSet<string> CollectInjectNames(INamedTypeSymbol classSymbol)
+    {
+        var names = new HashSet<string>(StringComparer.Ordinal);
+        foreach (var attribute in classSymbol.GetAttributes())
+        {
+            if ((attribute.AttributeClass?.ToDisplayString() == InjectAttributeName) &&
+                (attribute.ConstructorArguments.Length >= 2) &&
+                (attribute.ConstructorArguments[1].Value is string name))
+            {
+                names.Add(name);
+            }
+        }
+        return names;
+    }
+
+    private static (EquatableArray<string> Names, EquatableArray<string> PathNames, EquatableArray<string> StaticMembers) CollectImplicitNames(
+        Compilation compilation,
+        INamedTypeSymbol classSymbol,
+        IMethodSymbol method,
+        INamedTypeSymbol type,
+        HashSet<string> injectNames)
+    {
+        if (method.Locations.FirstOrDefault() is not { SourceTree: { } tree } location)
+        {
+            return (default, default, default);
+        }
+
+        var semanticModel = compilation.GetSemanticModel(tree);
+        var position = location.SourceSpan.Start;
+        var names = new List<string>();
+        var pathNames = new List<string>();
+        var staticMembers = new List<string>();
+        var staticMemberSet = new HashSet<string>(StringComparer.Ordinal);
+        foreach (var property in EntityPropertyHelper.GetInstanceProperties(type))
+        {
+            if ((property.GetMethod is not { } getter) ||
+                !compilation.IsSymbolAccessibleWithin(getter, classSymbol) ||
+                injectNames.Contains(property.Name) ||
+                names.Contains(property.Name))
+            {
+                continue;
+            }
+
+            var symbols = semanticModel.LookupSymbols(position, name: property.Name);
+            if (symbols.Any(static x => x.Kind is SymbolKind.Field or SymbolKind.Property or SymbolKind.Event or SymbolKind.Local or SymbolKind.Parameter or SymbolKind.RangeVariable))
+            {
+                continue;
+            }
+
+            names.Add(property.Name);
+            if (!symbols.All(static x => x.Kind is SymbolKind.Method or SymbolKind.NamedType))
+            {
+                continue;
+            }
+
+            pathNames.Add(property.Name);
+            foreach (var path in symbols.OfType<INamedTypeSymbol>().SelectMany(x => EnumerateStaticMemberPaths(semanticModel, position, x)))
+            {
+                if (staticMemberSet.Add(path))
+                {
+                    staticMembers.Add(path);
+                }
+            }
+        }
+        return (new EquatableArray<string>(names), new EquatableArray<string>(pathNames), new EquatableArray<string>(staticMembers));
+    }
+
+    private static IEnumerable<string> EnumerateStaticMemberPaths(SemanticModel semanticModel, int position, INamedTypeSymbol type) =>
+        type.GetMembers()
+            .Where(x => x.CanBeReferencedByName && (x.IsStatic || (x is INamedTypeSymbol)) && semanticModel.IsAccessible(position, x))
+            .Select(x => type.Name + "." + x.Name);
+
     internal static Result<AccessorModel> ResolveReferences(
         Result<AccessorModel> result,
         Compilation compilation,
         CancellationToken cancellation)
     {
-        if ((result.Value is not { } model) || !model.Methods.Any(static x => x.PendingReferences.Count > 0))
+        if ((result.Value is not { } model) || !model.Methods.Any(static x => (x.PendingReferences.Count > 0) || (x.ImplicitBindings.Count > 0)))
         {
             return result;
         }
 
-        var skipCheck = model.Methods.Any(static x => x.Usings.Count > 0);
+        var usings = model.Methods.SelectMany(static x => x.Usings).Distinct().ToList();
+        var skipCheck = usings.Count > 0;
         var injectNames = new HashSet<string>(model.Injects.Select(static x => x.Name), StringComparer.Ordinal);
+        var helperType = compilation.GetTypeByMetadataName(ScriptHelperTypeName);
         var diagnostics = new List<DiagnosticInfo>(result.Diagnostics);
         var methods = new List<MethodModel>();
         var fallbacks = new List<string>(model.FallbackSignatures);
+        (HashSet<string> Values, HashSet<string> Paths)? imports = null;
         foreach (var method in model.Methods)
         {
             cancellation.ThrowIfCancellationRequested();
             var resolved = true;
             foreach (var reference in method.PendingReferences)
             {
-                if (skipCheck || IsResolvable(compilation, method.Location, reference, injectNames))
+                if (skipCheck || IsResolvable(compilation, method.Location, reference, injectNames, helperType))
                 {
                     continue;
                 }
@@ -1391,9 +1515,30 @@ internal static class AccessorModelBuilder
                     : new DiagnosticInfo(Diagnostics.SqlPropertyNotFound, reference.Location, method.Name, reference.ParameterName, reference.Text, reference.TypeFullName!));
             }
 
+            foreach (var binding in method.ImplicitBindings)
+            {
+                imports ??= CollectPragmaImports(compilation, method.Location, usings);
+                var imported = imports.Value.Values.Contains(binding.Name) ||
+                               ((binding.Member is not null) &&
+                                (imports.Value.Paths.Contains(binding.Name) || imports.Value.Paths.Contains(binding.Name + "." + binding.Member)));
+                if (binding.ParameterNames.Count == 1)
+                {
+                    if (imported)
+                    {
+                        resolved = false;
+                        diagnostics.Add(new DiagnosticInfo(Diagnostics.ImplicitPropertyConflictsWithPragma, binding.Location, method.Name, binding.Name, binding.ParameterNames[0]));
+                    }
+                }
+                else if (!imported)
+                {
+                    resolved = false;
+                    diagnostics.Add(new DiagnosticInfo(Diagnostics.ImplicitPropertyAmbiguous, binding.Location, method.Name, binding.Name, String.Join(", ", binding.ParameterNames)));
+                }
+            }
+
             if (resolved)
             {
-                methods.Add(method with { PendingReferences = default });
+                methods.Add(method with { PendingReferences = default, ImplicitBindings = default });
             }
             else
             {
@@ -1406,9 +1551,12 @@ internal static class AccessorModelBuilder
             new EquatableArray<DiagnosticInfo>(diagnostics));
     }
 
-    private static bool IsResolvable(Compilation compilation, LocationInfo? location, PendingReference reference, HashSet<string> injectNames)
+    private static bool IsResolvable(Compilation compilation, LocationInfo? location, PendingReference reference, HashSet<string> injectNames, INamedTypeSymbol? helperType)
     {
-        if ((reference.ParameterName is null) && (injectNames.Contains(reference.LookupName) || (reference.LookupName is "this" or "base")))
+        if ((reference.ParameterName is null) &&
+            (injectNames.Contains(reference.LookupName) ||
+             (reference.LookupName is "this" or "base") ||
+             (helperType?.GetMembers(reference.LookupName).Length > 0)))
         {
             return true;
         }
@@ -1429,6 +1577,68 @@ internal static class AccessorModelBuilder
         var type = semanticModel.GetSpeculativeTypeInfo(position, SyntaxFactory.ParseTypeName(reference.TypeFullName!), SpeculativeBindingOption.BindAsTypeOrNamespace).Type;
         return (type is null) || (type.TypeKind == TypeKind.Error) ||
                (semanticModel.LookupSymbols(position, type, reference.LookupName, includeReducedExtensionMethods: true).Length > 0);
+    }
+
+    private static (HashSet<string> Values, HashSet<string> Paths) CollectPragmaImports(Compilation compilation, LocationInfo? location, List<UsingDirective> usings)
+    {
+        var values = new HashSet<string>(StringComparer.Ordinal);
+        var paths = new HashSet<string>(StringComparer.Ordinal);
+        var tree = (usings.Count == 0) || (location is null) ? null : compilation.SyntaxTrees.FirstOrDefault(x => x.FilePath == location.FilePath);
+        if (tree is null)
+        {
+            return (values, paths);
+        }
+
+        var semanticModel = compilation.GetSemanticModel(tree);
+        var position = location!.TextSpan.Start;
+        foreach (var directive in usings)
+        {
+            var name = directive.Name;
+            var isStatic = directive.IsStatic;
+            if (!isStatic && name.StartsWith("static ", StringComparison.Ordinal))
+            {
+                isStatic = true;
+                name = name[7..].Trim();
+            }
+
+            var equals = name.IndexOf('=');
+            if (equals >= 0)
+            {
+                paths.Add(name[..equals].Trim());
+                continue;
+            }
+
+            var symbol = semanticModel.GetSpeculativeSymbolInfo(position, SyntaxFactory.ParseName(name), SpeculativeBindingOption.BindAsTypeOrNamespace).Symbol;
+            if (isStatic && (symbol is INamedTypeSymbol type))
+            {
+                foreach (var member in type.GetMembers())
+                {
+                    if (!semanticModel.IsAccessible(position, member))
+                    {
+                        continue;
+                    }
+                    if (member is INamedTypeSymbol nestedType)
+                    {
+                        paths.UnionWith(EnumerateStaticMemberPaths(semanticModel, position, nestedType));
+                    }
+                    else if (member.IsStatic && (member is IFieldSymbol or IPropertySymbol or IEventSymbol))
+                    {
+                        values.Add(member.Name);
+                    }
+                }
+            }
+            else if (!isStatic && (symbol is INamespaceSymbol ns))
+            {
+                foreach (var member in ns.GetTypeMembers())
+                {
+                    if (semanticModel.IsAccessible(position, member))
+                    {
+                        paths.UnionWith(EnumerateStaticMemberPaths(semanticModel, position, member));
+                    }
+                }
+            }
+        }
+        return (values, paths);
     }
 
     private static bool IsValidExecuteReturn(ReturnShape shape, ITypeSymbol returnType) => shape switch
@@ -1656,11 +1866,11 @@ internal static class AccessorModelBuilder
             }
         }
 
-        // 単純スカラー(int, string 等)、または単一のマップ済みエンティティ(QueryFirst → T / T?)。
+        // 単純スカラー(int, string 等)、または単一のマップ済みエンティティ(QueryFirstOrDefault → T / T?)。
         // 非プリミティブの名前付き型では Task<T> 分岐と同じ扱いにし、同期の単一 POCO Query が要素 symbol を解決できるようにする
         // (emit 側は Query の ReturnShape.Scalar を既にサポート)。プリミティブスカラー(SpecialType 集合)は
         // elementSymbol を null のままにし、[ExecuteScalar]/スカラーのパスに影響を与えない。
-        // Plain scalar (int, string, etc.) or a single mapped entity (QueryFirst -> T / T?). For a non-primitive named
+        // Plain scalar (int, string, etc.) or a single mapped entity (QueryFirstOrDefault -> T / T?). For a non-primitive named
         // type, mirror the Task<T> branch so a sync single-POCO Query resolves its element symbol (the emit side already
         // supports ReturnShape.Scalar for Query). Primitive scalars (the SpecialType set) keep elementSymbol null, so [ExecuteScalar]/scalar paths are unaffected.
         scalarName = returnType.ToDisplayString(SymbolDisplayFormat.FullyQualifiedFormat);
@@ -2365,8 +2575,8 @@ internal static class AccessorModelBuilder
         {
             var name = attribute.AttributeClass?.ToDisplayString();
             if (name is ExecuteAttributeName or ExecuteScalarAttributeName or ExecuteReaderAttributeName
-                or QueryAttributeName or QueryFirstAttributeName or DirectSqlAttributeName or ProcedureAttributeName
-                or SqlAttributeName)
+                or QueryAttributeName or QueryFirstAttributeName or QueryFirstOrDefaultAttributeName or DirectSqlAttributeName
+                or ProcedureAttributeName or SqlAttributeName)
             {
                 return true;
             }
@@ -2424,6 +2634,7 @@ internal static class AccessorModelBuilder
     private static (string Code, string? StaticSqlText, string? StaticParameterCode, IReadOnlyList<OutputBinding> OutputBindings, IReadOnlyList<UsingDirective> Usings) BuildSqlEmitCode(
         List<DiagnosticInfo> diagnostics,
         List<PendingReference> pendingReferences,
+        List<ImplicitBinding> implicitBindings,
         string methodName,
         LocationInfo? location,
         IReadOnlyList<ParameterModel> parameters,
@@ -2512,6 +2723,8 @@ internal static class AccessorModelBuilder
         {
             known.Add("@" + parameter.Name);
         }
+        var ambiguousNames = new HashSet<string>(StringComparer.Ordinal);
+        nodes = BindImplicitProperties(nodes, parameters, known, implicitBindings, ambiguousNames, location);
         var paramMap = parameters.ToDictionary(x => x.Name, x => x, StringComparer.Ordinal);
         var result = NodeEmitter.Emit(
             nodes,
@@ -2557,7 +2770,7 @@ internal static class AccessorModelBuilder
         foreach (var undefinedParameter in result.UndefinedParameters.Distinct(StringComparer.Ordinal))
         {
             var root = ReadIdentifier(StringHelper.ExtractRoot(undefinedParameter));
-            if ((root.Length > 0) && !known.Contains(root))
+            if ((root.Length > 0) && !known.Contains(root) && !ambiguousNames.Contains(root))
             {
                 pendingReferences.Add(new PendingReference(undefinedParameter, root, null, null, location));
             }
@@ -2603,10 +2816,10 @@ internal static class AccessorModelBuilder
             switch (node)
             {
                 case ParameterNode pn:
-                    referenced.Add(StringHelper.ExtractRoot(pn.Name));
+                    referenced.Add(TrimVerbatim(StringHelper.ExtractRoot(pn.Name)));
                     break;
                 case RawSqlNode rn:
-                    referenced.Add(StringHelper.ExtractRoot(rn.Source));
+                    referenced.Add(TrimVerbatim(StringHelper.ExtractRoot(rn.Source)));
                     break;
                 case CodeNode cn:
                     // ベストエフォート：パラメータ名に一致する単語単位の識別子があればカウントする。
@@ -2623,7 +2836,7 @@ internal static class AccessorModelBuilder
         }
         foreach (var parameter in parameters)
         {
-            if (parameter.IsCancellationToken)
+            if (parameter.IsCancellationToken || parameter.IsDbConnection || parameter.IsDbTransaction)
             {
                 continue;
             }
@@ -2637,5 +2850,92 @@ internal static class AccessorModelBuilder
             .Select(static x => new OutputBinding(x.ParameterName, x.HandleName))
             .ToList();
         return (result.Code, result.StaticSqlText, result.StaticParameterCode, bindings, usings);
+    }
+
+    private static IReadOnlyList<NodeBase> BindImplicitProperties(
+        IReadOnlyList<NodeBase> nodes,
+        IReadOnlyList<ParameterModel> parameters,
+        HashSet<string> known,
+        List<ImplicitBinding> implicitBindings,
+        HashSet<string> ambiguousNames,
+        LocationInfo? location)
+    {
+        if (!parameters.Any(static x => x.ImplicitNames.Count > 0))
+        {
+            return nodes;
+        }
+
+        var recorded = new HashSet<(string Name, string? Member)>();
+        var result = new List<NodeBase>(nodes.Count);
+        foreach (var node in nodes)
+        {
+            if ((node is not ParameterNode parameterNode) || !TryReadImplicitName(parameterNode.Name, known, out var name, out var member))
+            {
+                result.Add(node);
+                continue;
+            }
+
+            var candidates = parameters
+                .Where(x => member is null
+                    ? x.ImplicitNames.Contains(name)
+                    : x.ImplicitPathNames.Contains(name) && !x.ImplicitStaticMembers.Contains(name + "." + member))
+                .Select(static x => x.Name)
+                .ToArray();
+            if (candidates.Length == 0)
+            {
+                result.Add(node);
+                continue;
+            }
+
+            if (recorded.Add((name, member)))
+            {
+                implicitBindings.Add(new ImplicitBinding(name, member, candidates, location));
+            }
+
+            if (candidates.Length == 1)
+            {
+                result.Add(new ParameterNode(CSharpIdentifier.Escape(candidates[0]) + "." + parameterNode.Name, parameterNode.IsMultiple));
+            }
+            else
+            {
+                ambiguousNames.Add(name);
+                result.Add(node);
+            }
+        }
+        return result;
+    }
+
+    private static bool TryReadImplicitName(string text, HashSet<string> known, out string name, out string? member)
+    {
+        name = ReadIdentifier(text);
+        member = null;
+        var verbatim = CountVerbatim(text, 0);
+        if ((name.Length == 0) ||
+            known.Contains(name) ||
+            ((verbatim == 0) && SyntaxFacts.IsReservedKeyword(SyntaxFacts.GetKeywordKind(name))))
+        {
+            return false;
+        }
+
+        var index = SkipWhiteSpace(text, verbatim + name.Length);
+        if ((index < text.Length) && (text[index] == '('))
+        {
+            return false;
+        }
+
+        if ((index < text.Length) && (text[index] == '.'))
+        {
+            member = ReadIdentifier(text[SkipWhiteSpace(text, index + 1)..]);
+        }
+        return true;
+    }
+
+    private static int SkipWhiteSpace(string text, int index)
+    {
+        while ((index < text.Length) && Char.IsWhiteSpace(text[index]))
+        {
+            index++;
+        }
+        return index;
     }
 }

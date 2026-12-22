@@ -28,7 +28,7 @@
 | SDA0101 | ❌ Error | `[DataAccessor]` method is not a partial declaration | Declare the method as `partial` |
 | SDA0102 | ❌ Error | A partial implementation is already present in source, so the generator cannot emit a second one | Remove the hand-written implementation |
 | SDA0103 | ❌ Error | `[MethodName]` is declared on multiple methods and would collide in SQL-file lookup | Give each method a unique `[MethodName]` |
-| SDA0104 | ❌ Error | A command-source attribute is present but the execution-kind attribute is missing | Add `[Execute]`, `[ExecuteScalar]`, `[ExecuteReader]`, `[Query]` or `[QueryFirst]` |
+| SDA0104 | ❌ Error | A command-source attribute is present but the execution-kind attribute is missing | Add `[Execute]`, `[ExecuteScalar]`, `[ExecuteReader]`, `[Query]` or `[QueryFirstOrDefault]` |
 | SDA0105 | ❌ Error | More than one execution-kind attribute is present; they are mutually exclusive | Leave a single execution-kind attribute |
 | SDA0106 | ❌ Error | `[Procedure]` is combined with `[DirectSql]`, so the command source is ambiguous | Specify either `[Procedure]` or `[DirectSql]` |
 | SDA0107 | ❌ Error | A QueryBuilder attribute is combined with `[Procedure]` or `[DirectSql]`, so the SQL source is ambiguous | Leave a single command-source attribute |
@@ -67,6 +67,8 @@
 | SDA0310 | ℹ️ Info | `[ExecuteReader]` returns a reader that owns its command, and its connection for Pattern B | Dispose the returned reader with `using` |
 | SDA0311 | ℹ️ Info | Property is a non-nullable reference type, so DB NULL falls through as `default!` | Make the property nullable, or guarantee NOT NULL |
 | SDA0312 | ℹ️ Info | Entity record is mapped via its primary constructor (positional binding) | No action needed; informational |
+| SDA0313 | ❌ Error | `[QueryFirstOrDefault]` returns a collection (`List<T>`, `IEnumerable<T>`, `IAsyncEnumerable<T>`, ...) | Return a single `T?`, or use `[Query]` |
+| SDA0314 | ⚠️ Warning | `[QueryFirstOrDefault]` returns a non-nullable reference type, but returns `null` when no row matches | Make the return type nullable |
 
 ## SQL file resolution
 
@@ -89,10 +91,12 @@
 | SDA0504 | ❌ Error | SQL pragma is not `!helper` or `!using` | Use a supported pragma |
 | SDA0505 | ❌ Error | A `/*% %/` code block opens a brace that is never closed | Balance the braces across the code blocks |
 | SDA0506 | ❌ Error | A `/*% %/` code block has a closing brace with no matching opening brace | Balance the braces across the code blocks |
-| SDA0507 | ❌ Error | SQL parameter is neither a method parameter nor a name the accessor can reference (a member of the class, an `[Inject]` name, a type or namespace in scope), and the method only gets a throwing implementation | Add the method parameter, or correct the SQL |
+| SDA0507 | ❌ Error | SQL parameter is neither a method parameter, a property of an object parameter, nor a name the accessor can reference (a member of the class, an `[Inject]` name, a `ScriptHelper` method, a type or namespace in scope), and the method only gets a throwing implementation | Add the method parameter, or correct the SQL |
 | SDA0508 | ❌ Error | `/*@ x.y */` references a member that the parameter type does not have (members the accessor can access, interface members and extension members count), and the method only gets a throwing implementation | Correct the member name, or add the member |
 | SDA0509 | ⚠️ Warning | SQL is empty | Provide the SQL text |
-| SDA0510 | ℹ️ Info | Method parameter is declared but never referenced in SQL | Remove the parameter, or reference it in SQL |
+| SDA0510 | ℹ️ Info | Method parameter (other than a connection, transaction or `CancellationToken`) is declared but never referenced in SQL | Remove the parameter, or reference it in SQL |
+| SDA0511 | ❌ Error | SQL parameter matches a property of more than one method parameter, and the method only gets a throwing implementation | Write the parameter name, as in `/*@ filter.Code */` |
+| SDA0512 | ❌ Error | SQL parameter matches both a property of a method parameter and a name imported by `!using` / `!helper`, and the method only gets a throwing implementation | Write the parameter name, as in `/*@ filter.Code */` |
 
 ## DI registration
 

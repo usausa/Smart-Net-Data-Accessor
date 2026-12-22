@@ -51,4 +51,7 @@ internal sealed record ParameterModel(
     EquatableArray<PocoBindProperty>? PocoProperties = null,
     // SDA0508: public member names of this parameter's type (incl. inherited), captured in the
     // transform so the SQL stage can validate dotted /*@ root.Prop */ references without symbols.
-    EquatableArray<string> MemberNames = default);
+    EquatableArray<string> MemberNames = default,
+    EquatableArray<string> ImplicitNames = default,
+    EquatableArray<string> ImplicitPathNames = default,
+    EquatableArray<string> ImplicitStaticMembers = default);
