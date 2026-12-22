@@ -219,7 +219,7 @@ public sealed class ImplicitPropertyGeneratedCodeTests
 
         var text = GeneratorTestHelper.Run(source, sql).AllGeneratedText;
 
-        Assert.Contains("AddInParameter(__cmd, \"@p0\", parameter.Status)", text, StringComparison.Ordinal);
+        Assert.Contains("AddInParameter(__cmd, \"@p0\", (object?)(int)parameter.Status)", text, StringComparison.Ordinal);
         Assert.Empty(GeneratorTestHelper.GetProblemIds(source, sql));
     }
 

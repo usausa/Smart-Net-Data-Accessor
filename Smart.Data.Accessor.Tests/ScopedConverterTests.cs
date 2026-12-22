@@ -76,6 +76,26 @@ public sealed class ScopedConverterTests
     }
 
     [Fact]
+    public void ClassScopeConverterAppliesToInListElements()
+    {
+        var other = Expected.AddDays(1);
+
+        using var con = new MockDbConnection();
+        con.SetupCommand(cmd =>
+        {
+            cmd.Executing = x =>
+            {
+                Assert.Equal(2, x.Parameters.Count);
+                Assert.Equal(Expected.Ticks, (long)((MockDbParameter)x.Parameters[0]).Value!);
+                Assert.Equal(other.Ticks, (long)((MockDbParameter)x.Parameters[1]).Value!);
+            };
+            cmd.SetupResult(2);
+        });
+
+        Assert.Equal(2, new ClassScopeConverterAccessor().DeleteIn(con, [Expected, other]));
+    }
+
+    [Fact]
     public void ClassScopeTypeMapSetsParameterDbType()
     {
         using var con = new MockDbConnection();
@@ -90,5 +110,23 @@ public sealed class ScopedConverterTests
         });
 
         Assert.Equal(1, new TypeMapScopeAccessor().Insert(con, "Alice"));
+    }
+
+    [Fact]
+    public void ClassScopeTypeMapSetsParameterSize()
+    {
+        using var con = new MockDbConnection();
+        con.SetupCommand(cmd =>
+        {
+            cmd.Executing = x =>
+            {
+                var parameter = (MockDbParameter)x.Parameters[0];
+                Assert.Equal(DbType.AnsiString, parameter.DbType);
+                Assert.Equal(50, parameter.Size);
+            };
+            cmd.SetupResult(1);
+        });
+
+        Assert.Equal(1, new TypeMapSizeAccessor().Insert(con, "Alice"));
     }
 }

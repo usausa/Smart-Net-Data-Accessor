@@ -3,6 +3,7 @@ namespace Smart.Data.Accessor.Generator.Tests;
 using Microsoft.CodeAnalysis;
 
 using Smart.Data.Accessor.Generator.Models;
+using Smart.Data.Accessor.Shared.Helpers;
 
 using SourceGenerateHelper;
 
@@ -24,13 +25,7 @@ public sealed class AccessorSourceBuilderTests
             false,
             ParameterDirectionType.Input,
             ParameterRefKind.None,
-            null,
-            null,
-            null,
-            false,
-            null,
-            null,
-            null);
+            ValueBindingInfo.None);
 
     private static MethodModel ExecuteMethod() =>
         new(

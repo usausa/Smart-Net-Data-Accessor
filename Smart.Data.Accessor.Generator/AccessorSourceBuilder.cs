@@ -14,79 +14,45 @@ using SourceGenerateHelper;
 // and result conversion from validated accessor models.
 internal static class AccessorSourceBuilder
 {
-    private static (string Method, string Value) BuildInParameterCall(ParameterModel parameter)
-        => parameter.ConverterTypeFullName is { } converter
-            ? (CodeExpressionHelper.AddInParameterConverter(converter, parameter.ConverterDbTypeFullName!, parameter.ConverterClrTypeFullName!), CSharpIdentifier.Escape(parameter.Name))
-            : ("AddInParameter", BuildParameterValueExpression(parameter));
-
-    private static string BuildParameterValueExpression(ParameterModel parameter)
+    private static void EmitDirectedParameter(SourceBuilder builder, string nameLiteral, string handleName, string valueExpression, ParameterDirectionType direction, ValueBindingInfo binding)
     {
-        // 明示された型ハンドラーを列挙型の既定変換より優先し、nullable 値も扱う。
-        // Prefer an explicit type handler over the default enum conversion, including for nullable values.
-        var name = CSharpIdentifier.Escape(parameter.Name);
-        if (parameter.ConverterTypeFullName is { } converter)
-        {
-            return parameter.ConverterValueIsNullable
-                ? $"({name}.HasValue ? (object?){converter}.ToDb({name}.Value) : null)"
-                : $"{converter}.ToDb({name})";
-        }
-        if (parameter.EnumUnderlyingFullName is null)
-        {
-            return name;
-        }
-        return CodeExpressionHelper.EnumCastValue(parameter.EnumUnderlyingFullName, parameter.IsNullableEnum, name);
-    }
-
-    private static string BuildPocoValueExpression(string argName, PocoBindProperty property)
-    {
-        var access = argName + "." + CSharpIdentifier.Escape(property.PropertyName);
-        // 引数と同様に、型ハンドラーを列挙型の既定変換より優先する。
-        // As with arguments, prefer a type handler over the default enum conversion.
-        if (property.ConverterTypeFullName is { } converter)
-        {
-            return property.ConverterValueIsNullable
-                ? $"({access}.HasValue ? (object?){converter}.ToDb({access}.Value) : null)"
-                : $"{converter}.ToDb({access})";
-        }
-        if (property.EnumUnderlyingFullName is null)
-        {
-            return access;
-        }
-        return CodeExpressionHelper.EnumCastValue(property.EnumUnderlyingFullName, property.IsNullableEnum, access);
-    }
-
-    private static (string Method, string Value) BuildPocoInParameterCall(string argName, PocoBindProperty property)
-        => property.ConverterTypeFullName is { } converter
-            ? (CodeExpressionHelper.AddInParameterConverter(converter, property.ConverterDbTypeFullName!, property.ConverterClrTypeFullName!), argName + "." + CSharpIdentifier.Escape(property.PropertyName))
-            : ("AddInParameter", BuildPocoValueExpression(argName, property));
-
-    private static void EmitPocoPropertyParameter(SourceBuilder builder, char bindMarker, string argName, PocoBindProperty property)
-    {
-        var paramName = bindMarker + property.ParamName;
-        var valueExpression = BuildPocoValueExpression(argName, property);
-        var dbTypeExprOrDefault = property.DbTypeExpression ?? "global::System.Data.DbType.Object";
-        var sizeArg = property.Size is { } size ? ", " + size.ToString(CultureInfo.InvariantCulture) : string.Empty;
-
-        switch (property.Direction)
+        var dbTypeExprOrDefault = binding.DbTypeExpression ?? "global::System.Data.DbType.Object";
+        var sizeArg = binding.Size is { } size ? ", " + size.ToString(CultureInfo.InvariantCulture) : string.Empty;
+        switch (direction)
         {
             case ParameterDirectionType.Output:
-                builder.Indent().Append(property.HandleName)
+                builder.Indent().Append(handleName)
                     .Append(" = global::Smart.Data.Accessor.Helpers.ExecuteHelper.AddOutParameter(__cmd, ")
-                    .Append(CodeExpressionHelper.StringLiteral(paramName)).Append(", ").Append(dbTypeExprOrDefault).Append(sizeArg).Append(");").NewLine();
+                    .Append(nameLiteral).Append(", ").Append(dbTypeExprOrDefault).Append(sizeArg).Append(");").NewLine();
                 break;
             case ParameterDirectionType.InputOutput:
-                builder.Indent().Append(property.HandleName)
+                builder.Indent().Append(handleName)
                     .Append(" = global::Smart.Data.Accessor.Helpers.ExecuteHelper.AddInOutParameter(__cmd, ")
-                    .Append(CodeExpressionHelper.StringLiteral(paramName)).Append(", ").Append(valueExpression).Append(", ").Append(dbTypeExprOrDefault).Append(sizeArg).Append(");").NewLine();
+                    .Append(nameLiteral).Append(", ").Append(CodeExpressionHelper.ConvertedValue(valueExpression, binding))
+                    .Append(", ").Append(dbTypeExprOrDefault).Append(sizeArg).Append(");").NewLine();
+                break;
+            case ParameterDirectionType.ReturnValue:
+                builder.Indent().Append(handleName)
+                    .Append(" = global::Smart.Data.Accessor.Helpers.ExecuteHelper.AddReturnValueParameter(__cmd, ")
+                    .Append(nameLiteral).Append(", ").Append(dbTypeExprOrDefault).Append(");").NewLine();
                 break;
             default:
-                var (pocoMethod, pocoValue) = BuildPocoInParameterCall(argName, property);
-                builder.Indent()
-                    .Append("global::Smart.Data.Accessor.Helpers.ExecuteHelper.").Append(pocoMethod).Append("(__cmd, ")
-                    .Append(CodeExpressionHelper.StringLiteral(paramName)).Append(", ").Append(pocoValue).Append(CodeExpressionHelper.DbTypeSizeArgs(property.DbTypeExpression, property.Size)).Append(");").NewLine();
-                break;
+                builder.Indent().Append(CodeExpressionHelper.InParameter("__cmd", nameLiteral, valueExpression, binding)).Append(";").NewLine();
+                return;
+        }
+
+        if (binding.Provider is { } provider)
+        {
+            builder.Indent()
+                .Append("((").Append(provider.ParameterTypeFullName).Append(")").Append(handleName)
+                .Append(").").Append(provider.PropertyName).Append(" = ").Append(provider.ValueExpression).Append(";").NewLine();
         }
     }
+
+    private static string BuildOutputValueExpression(string handleName, string typeFullName, ConverterInfo? converter)
+        => converter is null
+            ? $"global::Smart.Data.Accessor.Helpers.ExecuteHelper.GetOutputValue<{typeFullName}>({handleName})!"
+            : $"{handleName}.Value is null or global::System.DBNull ? default({typeFullName})! : {converter.TypeFullName}.FromDb(global::Smart.Data.Accessor.Helpers.ExecuteHelper.GetOutputValue<{converter.DbTypeFullName}>({handleName})!)";
 
     private static string BuildScalarReadExpression(MethodModel method, string executeCall)
     {
@@ -699,74 +665,36 @@ internal static class AccessorSourceBuilder
             }
             if (parameter.PocoProperties is { } pocoProps)
             {
-                foreach (var property in pocoProps)
-                {
-                    EmitPocoPropertyParameter(builder, method.BindMarker, CSharpIdentifier.Escape(parameter.Name), property);
-                }
+                EmitPocoProperties(builder, method.BindMarker, parameter.Name, pocoProps);
+                continue;
+            }
+            if (parameter.Direction == ParameterDirectionType.ReturnValue)
+            {
                 continue;
             }
 
-            var paramName = method.BindMarker + parameter.Name;
-            var dbTypeExprOrDefault = parameter.DbTypeExpression ?? "global::System.Data.DbType.Object";
-            var sizeArg = parameter.Size is { } size ? ", " + size.ToString(CultureInfo.InvariantCulture) : string.Empty;
-            var hasProvider = parameter.ProviderParameterTypeFullName is not null;
-
-            switch (parameter.Direction)
-            {
-                case ParameterDirectionType.Output:
-                    builder.Indent()
-                        .Append("__op_").Append(parameter.Name)
-                        .Append(" = global::Smart.Data.Accessor.Helpers.ExecuteHelper.AddOutParameter(__cmd, ")
-                        .Append(CodeExpressionHelper.StringLiteral(paramName)).Append(", ").Append(dbTypeExprOrDefault).Append(sizeArg).Append(");").NewLine();
-                    EmitProviderDbTypeAssignment(builder, parameter, $"__op_{parameter.Name}");
-                    break;
-                case ParameterDirectionType.InputOutput:
-                    builder.Indent()
-                        .Append("__op_").Append(parameter.Name)
-                        .Append(" = global::Smart.Data.Accessor.Helpers.ExecuteHelper.AddInOutParameter(__cmd, ")
-                        .Append(CodeExpressionHelper.StringLiteral(paramName)).Append(", ").Append(BuildParameterValueExpression(parameter))
-                        .Append(", ").Append(dbTypeExprOrDefault).Append(sizeArg).Append(");").NewLine();
-                    EmitProviderDbTypeAssignment(builder, parameter, $"__op_{parameter.Name}");
-                    break;
-                case ParameterDirectionType.ReturnValue:
-                    // SDA0206 は BuildAccessorModel で報告済みなので、ここでは出力しない。
-                    // SDA0206 is already reported in BuildAccessorModel; skip emission here.
-                    break;
-                default:
-                    if (hasProvider)
-                    {
-                        var providerSizeArg = parameter.Size is { } iSz
-                            ? ", size: " + iSz.ToString(CultureInfo.InvariantCulture)
-                            : string.Empty;
-                        var (inMethod, inValue) = BuildInParameterCall(parameter);
-                        builder.Indent()
-                            .Append("((").Append(parameter.ProviderParameterTypeFullName!)
-                            .Append(")global::Smart.Data.Accessor.Helpers.ExecuteHelper.").Append(inMethod).Append("(__cmd, ")
-                            .Append(CodeExpressionHelper.StringLiteral(paramName)).Append(", ").Append(inValue).Append(providerSizeArg)
-                            .Append(")).").Append(parameter.ProviderPropertyName!).Append(" = ").Append(parameter.ProviderValueExpression!).Append(";").NewLine();
-                    }
-                    else
-                    {
-                        var (inMethod, inValue) = BuildInParameterCall(parameter);
-                        builder.Indent()
-                            .Append("global::Smart.Data.Accessor.Helpers.ExecuteHelper.").Append(inMethod).Append("(__cmd, ")
-                            .Append(CodeExpressionHelper.StringLiteral(paramName)).Append(", ").Append(inValue)
-                            .Append(CodeExpressionHelper.DbTypeSizeArgs(parameter.DbTypeExpression, parameter.Size)).Append(");").NewLine();
-                    }
-                    break;
-            }
+            EmitDirectedParameter(
+                builder,
+                CodeExpressionHelper.StringLiteral(method.BindMarker + parameter.Name),
+                $"__op_{parameter.Name}",
+                CSharpIdentifier.Escape(parameter.Name),
+                parameter.Direction,
+                parameter.Binding);
         }
     }
 
-    private static void EmitProviderDbTypeAssignment(SourceBuilder builder, ParameterModel parameter, string handleName)
+    private static void EmitPocoProperties(SourceBuilder builder, char bindMarker, string argName, EquatableArray<PocoBindProperty> properties)
     {
-        if ((parameter.ProviderParameterTypeFullName is null) || (parameter.ProviderPropertyName is null) || (parameter.ProviderValueExpression is null))
+        foreach (var property in properties)
         {
-            return;
+            EmitDirectedParameter(
+                builder,
+                CodeExpressionHelper.StringLiteral(bindMarker + property.ParamName),
+                property.HandleName,
+                CSharpIdentifier.Escape(argName) + "." + CSharpIdentifier.Escape(property.PropertyName),
+                property.Direction,
+                property.Binding);
         }
-        builder.Indent()
-            .Append("((").Append(parameter.ProviderParameterTypeFullName).Append(")").Append(handleName)
-            .Append(").").Append(parameter.ProviderPropertyName).Append(" = ").Append(parameter.ProviderValueExpression).Append(";").NewLine();
     }
 
     private static void EmitProcedureSetup(SourceBuilder builder, MethodModel method)
@@ -793,65 +721,17 @@ internal static class AccessorSourceBuilder
             {
                 // POCO 引数をプロパティ 1 つにつき 1 パラメータへ展開する。
                 // Expand the POCO argument into one parameter per property.
-                foreach (var property in pocoProps)
-                {
-                    EmitPocoPropertyParameter(builder, method.BindMarker, CSharpIdentifier.Escape(parameter.Name), property);
-                }
+                EmitPocoProperties(builder, method.BindMarker, parameter.Name, pocoProps);
                 continue;
             }
 
-            var paramName = method.BindMarker + parameter.Name;
-            var dbTypeExprOrDefault = parameter.DbTypeExpression ?? "global::System.Data.DbType.Object";
-            var sizeArg = parameter.Size is { } size ? ", " + size.ToString(CultureInfo.InvariantCulture) : string.Empty;
-            var hasProvider = parameter.ProviderParameterTypeFullName is not null;
-
-            switch (parameter.Direction)
-            {
-                case ParameterDirectionType.Output:
-                    builder.Indent()
-                        .Append("__op_").Append(parameter.Name)
-                        .Append(" = global::Smart.Data.Accessor.Helpers.ExecuteHelper.AddOutParameter(__cmd, ")
-                        .Append(CodeExpressionHelper.StringLiteral(paramName)).Append(", ").Append(dbTypeExprOrDefault).Append(sizeArg).Append(");").NewLine();
-                    EmitProviderDbTypeAssignment(builder, parameter, $"__op_{parameter.Name}");
-                    break;
-                case ParameterDirectionType.InputOutput:
-                    builder.Indent()
-                        .Append("__op_").Append(parameter.Name)
-                        .Append(" = global::Smart.Data.Accessor.Helpers.ExecuteHelper.AddInOutParameter(__cmd, ")
-                        .Append(CodeExpressionHelper.StringLiteral(paramName)).Append(", ").Append(BuildParameterValueExpression(parameter))
-                        .Append(", ").Append(dbTypeExprOrDefault).Append(sizeArg).Append(");").NewLine();
-                    EmitProviderDbTypeAssignment(builder, parameter, $"__op_{parameter.Name}");
-                    break;
-                case ParameterDirectionType.ReturnValue:
-                    builder.Indent()
-                        .Append("__op_").Append(parameter.Name)
-                        .Append(" = global::Smart.Data.Accessor.Helpers.ExecuteHelper.AddReturnValueParameter(__cmd, ")
-                        .Append(CodeExpressionHelper.StringLiteral(paramName)).Append(", ").Append(dbTypeExprOrDefault).Append(");").NewLine();
-                    EmitProviderDbTypeAssignment(builder, parameter, $"__op_{parameter.Name}");
-                    break;
-                default:
-                    if (hasProvider)
-                    {
-                        var providerSizeArg = parameter.Size is { } iSz
-                            ? ", size: " + iSz.ToString(CultureInfo.InvariantCulture)
-                            : string.Empty;
-                        var (inMethod, inValue) = BuildInParameterCall(parameter);
-                        builder.Indent()
-                            .Append("((").Append(parameter.ProviderParameterTypeFullName!)
-                            .Append(")global::Smart.Data.Accessor.Helpers.ExecuteHelper.").Append(inMethod).Append("(__cmd, ")
-                            .Append(CodeExpressionHelper.StringLiteral(paramName)).Append(", ").Append(inValue).Append(providerSizeArg)
-                            .Append(")).").Append(parameter.ProviderPropertyName!).Append(" = ").Append(parameter.ProviderValueExpression!).Append(";").NewLine();
-                    }
-                    else
-                    {
-                        var (inMethod, inValue) = BuildInParameterCall(parameter);
-                        builder.Indent()
-                            .Append("global::Smart.Data.Accessor.Helpers.ExecuteHelper.").Append(inMethod).Append("(__cmd, ")
-                            .Append(CodeExpressionHelper.StringLiteral(paramName)).Append(", ").Append(inValue)
-                            .Append(CodeExpressionHelper.DbTypeSizeArgs(parameter.DbTypeExpression, parameter.Size)).Append(");").NewLine();
-                    }
-                    break;
-            }
+            EmitDirectedParameter(
+                builder,
+                CodeExpressionHelper.StringLiteral(method.BindMarker + parameter.Name),
+                $"__op_{parameter.Name}",
+                CSharpIdentifier.Escape(parameter.Name),
+                parameter.Direction,
+                parameter.Binding);
         }
 
         if (method.MapsProcedureReturnValue)
@@ -869,18 +749,8 @@ internal static class AccessorSourceBuilder
         {
             if (binding.WritebackTarget is { } target)
             {
-                builder.Indent().Append(target).Append(" = ");
-                if (binding.ConverterTypeFullName is { } converter)
-                {
-                    builder.Append(converter).Append(".FromDb(global::Smart.Data.Accessor.Helpers.ExecuteHelper.GetOutputValue<")
-                        .Append(binding.WritebackTypeFullName!).Append(">(").Append(binding.HandleName).Append(")!)");
-                }
-                else
-                {
-                    builder.Append("global::Smart.Data.Accessor.Helpers.ExecuteHelper.GetOutputValue<")
-                        .Append(binding.WritebackTypeFullName!).Append(">(").Append(binding.HandleName).Append(")!");
-                }
-                builder.Append(";").NewLine();
+                builder.Indent().Append(target).Append(" = ")
+                    .Append(BuildOutputValueExpression(binding.HandleName, binding.WritebackTypeFullName!, binding.Converter)).Append(";").NewLine();
                 continue;
             }
 
@@ -890,9 +760,8 @@ internal static class AccessorSourceBuilder
                 continue;
             }
             builder.Indent()
-                .Append(CSharpIdentifier.Escape(binding.ParameterName))
-                .Append(" = global::Smart.Data.Accessor.Helpers.ExecuteHelper.GetOutputValue<")
-                .Append(param.TypeFullName).Append(">(").Append(binding.HandleName).Append(")!;").NewLine();
+                .Append(CSharpIdentifier.Escape(binding.ParameterName)).Append(" = ")
+                .Append(BuildOutputValueExpression(binding.HandleName, param.TypeFullName, param.Binding.Converter)).Append(";").NewLine();
         }
     }
 

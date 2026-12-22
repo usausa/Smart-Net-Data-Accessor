@@ -10,6 +10,5 @@ internal sealed record PostgresDeleteModel(
     string MethodName,
     string TableName,
     EquatableArray<ParameterBinding> ValueParams,
-    EquatableArray<ColumnBinding> Columns,
     string? ReturningColumns)
     : PostgresMethodModel(MethodName, TableName, ValueParams);

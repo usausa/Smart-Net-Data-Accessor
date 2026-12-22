@@ -1681,6 +1681,129 @@ public partial class DiagnosticTests
         Assert.Contains(diagnostics, static x => x.Id == "SDA1007");
     }
 
+    [Theory]
+    [InlineData("[DbType(DbType.String)][DbType<DbType>(DbType.String)] public string Value { get; set; } = string.Empty;", "SDA1009")]
+    [InlineData("[DbType<CustomDbType>(CustomDbType.Value)] public string Value { get; set; } = string.Empty;", "SDA1010")]
+    [InlineData("[TypeHandler(typeof(NotAConverter))] public long Value { get; set; }", "SDA1011")]
+    [InlineData("[TypeHandler(typeof(TicksConverter))] public string Value { get; set; } = string.Empty;", "SDA1012")]
+    [InlineData("[TypeHandler(typeof(ExplicitConverter))] public DateTime Value { get; set; }", "SDA1013")]
+    [InlineData("[TypeHandler(typeof(TicksConverter))][TypeHandler(typeof(TicksConverter))] public DateTime Value { get; set; }", "SDA1014")]
+    public void BuilderColumnBindingProblemEmitsDiagnostic(string property, string id)
+    {
+        var source = $$"""
+            using System;
+            using System.Data;
+            using Smart.Data.Accessor.Attributes;
+            using Smart.Data.Accessor.Converters;
+
+            internal enum CustomDbType
+            {
+                Value = 1
+            }
+
+            internal sealed class NotAConverter
+            {
+            }
+
+            internal sealed class TicksConverter : IValueConverter<long, DateTime>
+            {
+                public static DateTime FromDb(long value) => new(value);
+                public static long ToDb(DateTime value) => value.Ticks;
+            }
+
+            internal sealed class ExplicitConverter : IValueConverter<long, DateTime>
+            {
+                static DateTime IValueConverter<long, DateTime>.FromDb(long value) => new(value);
+                static long IValueConverter<long, DateTime>.ToDb(DateTime value) => value.Ticks;
+            }
+
+            internal sealed class Entity
+            {
+                [Key]
+                public long Id { get; set; }
+
+                {{property}}
+            }
+
+            [DataAccessor]
+            internal sealed partial class Accessor
+            {
+                [Insert(typeof(Entity), Table = "T")]
+                [Execute]
+                public partial int Insert(Entity entity);
+            }
+            """;
+
+        var diagnostics = GeneratorTestHelper.GetDiagnostics(source);
+
+        Assert.Equal([id], diagnostics.Select(static x => x.Id));
+    }
+
+    [Fact]
+    public void BuilderSelectDoesNotRepeatReaderConverterDiagnostic()
+    {
+        const string source = """
+            using System.Collections.Generic;
+            using Smart.Data.Accessor.Attributes;
+
+            internal sealed class NotAConverter
+            {
+            }
+
+            internal sealed class Entity
+            {
+                [Key]
+                public long Id { get; set; }
+
+                [TypeHandler(typeof(NotAConverter))]
+                public long Value { get; set; }
+            }
+
+            [DataAccessor]
+            internal sealed partial class Accessor
+            {
+                [Select(typeof(Entity), Table = "T")]
+                [Query]
+                public partial List<Entity> List();
+            }
+            """;
+
+        var diagnostics = GeneratorTestHelper.GetDiagnostics(source);
+
+        Assert.Equal(["SDA0304"], diagnostics.Select(static x => x.Id));
+    }
+
+    [Fact]
+    public void BuilderKeyParameterDoesNotRepeatReaderConverterDiagnostic()
+    {
+        const string source = """
+            using Smart.Data.Accessor.Attributes;
+
+            internal sealed class NotAConverter
+            {
+            }
+
+            internal sealed class Entity
+            {
+                [Key]
+                [TypeHandler(typeof(NotAConverter))]
+                public long Id { get; set; }
+            }
+
+            [DataAccessor]
+            internal sealed partial class Accessor
+            {
+                [SelectSingle(typeof(Entity), Table = "T")]
+                [QueryFirstOrDefault]
+                public partial Entity? Get(long id);
+            }
+            """;
+
+        var diagnostics = GeneratorTestHelper.GetDiagnostics(source);
+
+        Assert.Equal(["SDA0304"], diagnostics.Select(static x => x.Id));
+    }
+
     [Fact]
     public void Sda1001BuilderInvalidContainerWhenNotPartialEmitsDiagnostic()
     {

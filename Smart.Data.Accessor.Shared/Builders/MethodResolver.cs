@@ -18,6 +18,7 @@ internal static class MethodResolver
         in ClassScan scan,
         IMethodSymbol method,
         AttributeData attribute,
+        ParameterPairing pairing,
         NamingConvention naming,
         List<DiagnosticInfo> diagnostics,
         LocationInfo? location)
@@ -45,16 +46,13 @@ internal static class MethodResolver
             return null;
         }
 
-        var typeMaps = scan.TypeMaps;
-        var container = scan.Container;
-        var profile = scan.Profile;
+        var scope = new ValueBindingScope(method, scan.Container, scan.Profile, scan.TypeMaps);
 
         // 接続やキャンセル用の引数を除き、値パラメータとエンティティ列の束縛を構築する。
         // Exclude connection and cancellation arguments, then build value-parameter and entity-column bindings.
         var valueParamSymbols = method.Parameters
             .Where(x => (x.Type.ToDisplayString() != WellKnownTypeNames.CancellationToken) && !x.Type.InheritsFrom(WellKnownTypeNames.DbConnection) && !x.Type.InheritsFrom(WellKnownTypeNames.DbTransaction))
             .ToList();
-        var valueParams = valueParamSymbols.Select(x => ResolveValueParam(x, typeMaps, naming)).ToArray();
 
         var entityParam = entityType is null
             ? null
@@ -65,11 +63,12 @@ internal static class MethodResolver
         var hasEntityType = entityType is not null;
 
         var entityColumns = entityType is null
-            ? Enumerable.Empty<EntityColumn>()
+            ? []
             : ReadEntityColumns(entityType, naming);
         var columns = entityColumns
-            .Select(x => ResolveColumn(x, method, container, profile, typeMaps, diagnostics, location))
+            .Select(x => ResolveColumn(x, scope, entityParam is not null, diagnostics, location))
             .ToArray();
+        var valueParams = ResolveValueParams(valueParamSymbols, entityColumns, pairing, scope, naming);
 
         return new MethodResolution(
             method.Name,
@@ -81,104 +80,105 @@ internal static class MethodResolver
             new EquatableArray<ParameterBinding>(valueParams));
     }
 
-    private static ParameterBinding ResolveValueParam(IParameterSymbol parameter, Dictionary<string, TypeMapInfo> typeMaps, NamingConvention naming)
+    private static ParameterBinding[] ResolveValueParams(
+        List<IParameterSymbol> parameters,
+        List<EntityColumn> columns,
+        ParameterPairing pairing,
+        ValueBindingScope scope,
+        NamingConvention naming)
     {
-        var typeName = parameter.Type.ToDisplayString(SymbolDisplayFormat.FullyQualifiedFormat);
-        var enumUnderlying = parameter.Type.GetEnumUnderlyingType();
-
-        // パラメータ単位の明示 [DbType] が最優先。無ければ class/profile の [TypeMap] 既定を適用する。
-        // An explicit parameter-scope [DbType] wins; otherwise the class/profile [TypeMap] default applies.
-        var dbTypeExpression = MappingAttributeHelper.ResolveParameterDbType(parameter);
-        int? size = null;
-        if ((dbTypeExpression is null) && MappingAttributeHelper.TryGetTypeMap(parameter.Type, typeMaps, out var info))
+        var keys = columns.Where(static x => x.IsKey).ToList();
+        var keyIndex = 0;
+        var bindings = new ParameterBinding[parameters.Count];
+        for (var i = 0; i < parameters.Count; i++)
         {
-            dbTypeExpression = info.DbTypeExpression;
-            size = info.Size;
-        }
+            var parameter = parameters[i];
+            var flags = ParameterFlags.None;
+            if (HasAttribute(parameter, LimitAttributeName))
+            {
+                flags |= ParameterFlags.Limit;
+            }
+            if (HasAttribute(parameter, OffsetAttributeName))
+            {
+                flags |= ParameterFlags.Offset;
+            }
 
-        var flags = ParameterFlags.None;
-        if (HasAttribute(parameter, LimitAttributeName))
-        {
-            flags |= ParameterFlags.Limit;
-        }
-        if (HasAttribute(parameter, OffsetAttributeName))
-        {
-            flags |= ParameterFlags.Offset;
-        }
+            var columnName = ColumnName(parameter, naming);
+            EntityColumn? column = null;
+            if ((pairing != ParameterPairing.None) && (flags == ParameterFlags.None))
+            {
+                if ((pairing == ParameterPairing.KeysInOrder) && (keyIndex < keys.Count))
+                {
+                    var key = keys[keyIndex++];
+                    column = key;
+                    columnName = key.Column;
+                }
+                else
+                {
+                    column = FindColumn(columns, columnName);
+                }
+            }
 
-        return new ParameterBinding(
-            parameter.Name,
-            typeName,
-            ColumnName(parameter, naming),
-            enumUnderlying?.ToDisplayString(SymbolDisplayFormat.FullyQualifiedFormat),
-            (enumUnderlying is not null) && (parameter.Type is INamedTypeSymbol { ConstructedFrom.SpecialType: SpecialType.System_Nullable_T }),
-            dbTypeExpression,
-            size,
-            flags);
+            var attributes = parameter.GetAttributes();
+            if ((column is { } paired) && !ValueBindingResolver.HasValueAttributes(attributes) && IsSameValueType(parameter.Type, paired.Symbol.Type))
+            {
+                attributes = paired.Symbol.GetAttributes();
+            }
+
+            bindings[i] = new ParameterBinding(
+                parameter.Name,
+                parameter.Type.ToDisplayString(SymbolDisplayFormat.FullyQualifiedFormat),
+                columnName,
+                ValueBindingResolver.Resolve(parameter.Type, attributes, scope, false, []),
+                flags);
+        }
+        return bindings;
     }
+
+    private static EntityColumn? FindColumn(List<EntityColumn> columns, string columnName)
+    {
+        foreach (var column in columns)
+        {
+            if (String.Equals(column.Column, columnName, StringComparison.OrdinalIgnoreCase))
+            {
+                return column;
+            }
+        }
+        return null;
+    }
+
+    private static bool IsSameValueType(ITypeSymbol parameterType, ITypeSymbol propertyType) =>
+        SymbolEqualityComparer.Default.Equals(ConverterScopeHelper.UnwrapNullable(parameterType), ConverterScopeHelper.UnwrapNullable(propertyType));
 
     private static ColumnBinding ResolveColumn(
         EntityColumn column,
-        IMethodSymbol method,
-        INamedTypeSymbol container,
-        INamedTypeSymbol? profile,
-        Dictionary<string, TypeMapInfo> typeMaps,
+        ValueBindingScope scope,
+        bool bindsValues,
         List<DiagnosticInfo> diagnostics,
         LocationInfo? location)
     {
         var property = column.Symbol;
-        var handler = MappingResolver.ResolveTypeHandler(property, method, container, profile);
-        var explicitDbType = MappingAttributeHelper.ResolvePropertyDbType(property);
-
-        if (MappingAttributeHelper.FindUndefinedDbType(property.GetAttributes()) is { } undefined)
+        var problems = new List<ValueBindingProblem>();
+        var binding = ValueBindingResolver.Resolve(property.Type, property.GetAttributes(), scope, false, problems);
+        foreach (var problem in problems)
         {
-            diagnostics.Add(new DiagnosticInfo(
-                BuilderDiagnostics.UndefinedEnumValue,
-                location,
-                "DbType",
-                EnumValueHelper.ToText(undefined.ConstructorArguments[0]),
-                method.Name,
-                property.Name));
+            if (bindsValues || !IsConverterProblem(problem.Kind))
+            {
+                diagnostics.Add(ToDiagnostic(problem, location, scope.Method.Name, property.Name));
+            }
         }
 
         // SDA1007: 同じ型に [TypeHandler] と [TypeMap] が両方あると [TypeHandler] が優先される＝[TypeMap] 既定が死ぬので警告する。
         // SDA1007: a [TypeHandler] wins over a [TypeMap] for the same type; warn that the [TypeMap] default is dead.
-        if ((handler is not null) && MappingAttributeHelper.TryGetTypeMap(property.Type, typeMaps, out _))
+        if ((binding.Converter is not null) && MappingAttributeHelper.TryGetTypeMap(property.Type, scope.TypeMaps, out _))
         {
             diagnostics.Add(new DiagnosticInfo(
                 BuilderDiagnostics.TypeMapTypeHandlerConflict,
                 location,
-                container.Name,
+                scope.Container.Name,
                 property.Type.ToDisplayString(),
                 property.Name));
         }
-
-        // 有効な converter があれば TConverter とその IValueConverter<TDb,TClr> 型引数を捕捉する。
-        // When a valid converter applies, capture TConverter + its IValueConverter<TDb,TClr> type args.
-        ConverterBinding? converter = null;
-        if ((handler is not null) && ConverterScopeHelper.TryGetConverterTypes(handler, out var convDb, out var convClr))
-        {
-            converter = new ConverterBinding(
-                handler.ToDisplayString(SymbolDisplayFormat.FullyQualifiedFormat),
-                convDb.ToDisplayString(SymbolDisplayFormat.FullyQualifiedFormat),
-                convClr.ToDisplayString(SymbolDisplayFormat.FullyQualifiedFormat));
-        }
-
-        // DbType：プロパティ単位の明示 [DbType] が最優先。無ければ converter が無い場合に限り [TypeMap] 既定を適用する。
-        // DbType: an explicit property-scope [DbType] wins; otherwise a [TypeMap] default applies only when no converter rewrites the value.
-        string? dbTypeExpression = null;
-        int? size = null;
-        if (explicitDbType is not null)
-        {
-            dbTypeExpression = explicitDbType;
-        }
-        else if ((converter is null) && MappingAttributeHelper.TryGetTypeMap(property.Type, typeMaps, out var info))
-        {
-            dbTypeExpression = info.DbTypeExpression;
-            size = info.Size;
-        }
-
-        var enumUnderlying = property.Type.GetEnumUnderlyingType();
 
         var flags = ColumnFlags.None;
         if (column.IsKey)
@@ -190,16 +190,23 @@ internal static class MethodResolver
             flags |= ColumnFlags.DatabaseManaged;
         }
 
-        return new ColumnBinding(
-            column.Column,
-            column.PropertyName,
-            enumUnderlying?.ToDisplayString(SymbolDisplayFormat.FullyQualifiedFormat),
-            (enumUnderlying is not null) && (property.Type is INamedTypeSymbol { ConstructedFrom.SpecialType: SpecialType.System_Nullable_T }),
-            converter,
-            dbTypeExpression,
-            size,
-            flags);
+        return new ColumnBinding(column.Column, column.PropertyName, binding, flags);
     }
+
+    private static bool IsConverterProblem(ValueBindingProblemKind kind) =>
+        kind is ValueBindingProblemKind.ConverterNotIValueConverter or ValueBindingProblemKind.ConverterClrTypeMismatch or ValueBindingProblemKind.ConverterMethodsMissing or ValueBindingProblemKind.ConverterDuplicated;
+
+    private static DiagnosticInfo ToDiagnostic(ValueBindingProblem problem, LocationInfo? location, string methodName, string propertyName) =>
+        problem.Kind switch
+        {
+            ValueBindingProblemKind.UndefinedDbType => new DiagnosticInfo(BuilderDiagnostics.UndefinedEnumValue, location, "DbType", problem.Text, methodName, propertyName),
+            ValueBindingProblemKind.DbTypeConflict => new DiagnosticInfo(BuilderDiagnostics.DbTypeAttributeConflict, location, methodName, propertyName),
+            ValueBindingProblemKind.ProviderDbTypeNotSupported => new DiagnosticInfo(BuilderDiagnostics.DbTypeProviderEnumNotWhitelisted, location, problem.Text, methodName, propertyName),
+            ValueBindingProblemKind.ConverterNotIValueConverter => new DiagnosticInfo(BuilderDiagnostics.ConverterNotIValueConverter, location, problem.Text, methodName, propertyName),
+            ValueBindingProblemKind.ConverterClrTypeMismatch => new DiagnosticInfo(BuilderDiagnostics.ConverterTClrMismatch, location, methodName, propertyName),
+            ValueBindingProblemKind.ConverterMethodsMissing => new DiagnosticInfo(BuilderDiagnostics.ConverterStaticAbstractMissing, location, problem.Text, methodName, propertyName),
+            _ => new DiagnosticInfo(BuilderDiagnostics.TypeHandlerDuplicated, location, methodName, propertyName)
+        };
 
     // エンティティ型(基底クラスを含む)の public インスタンスプロパティ(getter あり)を列挙し、[Ignore] を除いて列リストを作る。
     // Enumerate the entity type's public instance properties (with a getter, including the base classes), excluding [Ignore], to build the column list.

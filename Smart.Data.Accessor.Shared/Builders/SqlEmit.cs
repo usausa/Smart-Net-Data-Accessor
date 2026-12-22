@@ -36,45 +36,14 @@ internal static class SqlEmit
         => builder.Indent().Append("__cmd.CommandText = ").Append(CodeExpressionHelper.StringLiteral(sql)).Append(";").NewLine();
 
     public static void EmitColumnParameter(SourceBuilder builder, string paramName, string valueExpression, ColumnBinding column)
-    {
-        if (column.Converter is { } converter)
-        {
-            builder.Indent()
-                .Append("global::Smart.Data.Accessor.Helpers.ExecuteHelper.")
-                .Append(CodeExpressionHelper.AddInParameterConverter(converter.ConverterTypeFullName, converter.DbTypeFullName, converter.ClrTypeFullName))
-                .Append("(__cmd, ")
-                .Append(CodeExpressionHelper.StringLiteral(paramName)).Append(", ")
-                .Append(valueExpression)
-                .Append(CodeExpressionHelper.DbTypeSizeArgs(column.DbTypeExpression, column.Size))
-                .Append(");").NewLine();
-            return;
-        }
-
-        builder.Indent()
-            .Append("global::Smart.Data.Accessor.Helpers.ExecuteHelper.AddInParameter(__cmd, ")
-            .Append(CodeExpressionHelper.StringLiteral(paramName)).Append(", ")
-            .Append(ColumnValueArg(valueExpression, column))
-            .Append(CodeExpressionHelper.DbTypeSizeArgs(column.DbTypeExpression, column.Size))
-            .Append(");").NewLine();
-    }
-
-    private static string ColumnValueArg(string valueExpression, ColumnBinding column)
-        => column.EnumUnderlyingFullName is not null
-            ? CodeExpressionHelper.EnumCastValue(column.EnumUnderlyingFullName, column.IsNullableEnum, valueExpression)
-            : valueExpression;
+        => builder.Indent()
+            .Append(CodeExpressionHelper.InParameter("__cmd", CodeExpressionHelper.StringLiteral(paramName), valueExpression, column.Binding))
+            .Append(";").NewLine();
 
     public static void EmitValueParamBinding(SourceBuilder builder, ParameterBinding parameter, char marker)
         => builder.Indent()
-            .Append("global::Smart.Data.Accessor.Helpers.ExecuteHelper.AddInParameter(__cmd, ")
-            .Append(CodeExpressionHelper.StringLiteral(marker + parameter.Name)).Append(", ")
-            .Append(ValueParamArg(parameter))
-            .Append(CodeExpressionHelper.DbTypeSizeArgs(parameter.DbTypeExpression, parameter.Size))
-            .Append(");").NewLine();
-
-    private static string ValueParamArg(ParameterBinding parameter)
-        => parameter.EnumUnderlyingFullName is not null
-            ? CodeExpressionHelper.EnumCastValue(parameter.EnumUnderlyingFullName, parameter.IsNullableEnum, CSharpIdentifier.Escape(parameter.Name))
-            : CSharpIdentifier.Escape(parameter.Name);
+            .Append(CodeExpressionHelper.InParameter("__cmd", CodeExpressionHelper.StringLiteral(marker + parameter.Name), CSharpIdentifier.Escape(parameter.Name), parameter.Binding))
+            .Append(";").NewLine();
 
     public static string MemberAccess(string parameterName, string propertyName) =>
         CSharpIdentifier.Escape(parameterName) + "." + CSharpIdentifier.Escape(propertyName);

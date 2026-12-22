@@ -231,7 +231,9 @@ query (not per row):
 * `records`, `init`-only and `required` members are fully supported.
 * DB NULL maps to `null` for nullable members and `default` for non-nullable ones.
 * `[NotNullColumn]` skips the per-column `IsDBNull` check for NOT NULL columns (hot-path opt-in).
-* `[TypeHandler(typeof(Converter))]` maps custom representations via static, AOT-friendly converters:
+* `[TypeHandler(typeof(Converter))]` maps custom representations via static, AOT-friendly converters
+  (the same converter applies wherever the value is bound: `/*@ entity.OccurredAt */`, `/*@ OccurredAt */`,
+  IN-list elements, OUT parameters and the query builders):
 
 ```csharp
 public sealed class DateTimeToTicksConverter : IValueConverter<long, DateTime>
@@ -254,7 +256,8 @@ public sealed class EventEntity
 CRUD without writing SQL — the builder attributes generate the statement from the entity shape
 (`[Key]`, `[Name]`, `[DatabaseManaged]`, `[Ignore]`), including the properties declared in base classes.
 A `Delete` / `SelectSingle` maps its parameters to the key columns in order; for a composite key,
-`[Key(order)]` sets that order:
+`[Key(order)]` sets that order. A parameter without its own `[DbType]` / `[AnsiString]` / `[SqlSize]` /
+`[TypeHandler]` uses those of its column when the types match:
 
 ```csharp
 [Insert(typeof(DataEntity), Table = "Data")]
@@ -391,7 +394,7 @@ provides the same for [Usa.Smart.Resolver](https://www.nuget.org/packages/Usa.Sm
 | --- | --- |
 | `[MethodName("Alias")]` | SQL-file name alias for same-name overloads |
 | `[CommandTimeout(30)]` / `[Timeout(30)]` | `cmd.CommandTimeout` |
-| `[DbType(...)]`, `[DbType<TEnum>(...)]`, `[AnsiString]`, `[SqlSize]` | Parameter type/size qualifiers (incl. provider-specific enum types) |
+| `[DbType(...)]`, `[DbType<TEnum>(...)]`, `[AnsiString]`, `[SqlSize]` | Type/size qualifiers for parameters and entity properties (incl. provider-specific enum types) |
 | `[BindPrefix('@')]` | Override the parameter marker per method/class/assembly |
 | `[Naming(NamingConvention.SnakeCaseLower)]` | Default-name conversion (snake_case / lower / upper) per method/class/assembly when `[Name]` is absent |
 | `[Inject]` | Inject a service into the accessor, usable from SQL `if` conditions |

@@ -38,12 +38,6 @@ internal static class AccessorModelBuilder
     private const string NameAttributeName = "Smart.Data.Accessor.Attributes.NameAttribute";
     private const string IgnoreAttributeName = "Smart.Data.Accessor.Attributes.IgnoreAttribute";
     private const string NotNullColumnAttributeName = "Smart.Data.Accessor.Attributes.NotNullColumnAttribute";
-    private const string DbTypeAttributeName = "Smart.Data.Accessor.Attributes.DbTypeAttribute";
-    // Roslyn のジェネリック型の元定義の表示名に合わせる。
-    // Match Roslyn's display name for the original generic type definition.
-    private const string DbTypeGenericAttributeName = "Smart.Data.Accessor.Attributes.DbTypeAttribute<TEnum>";
-    private const string SqlSizeAttributeName = "Smart.Data.Accessor.Attributes.SqlSizeAttribute";
-    private const string AnsiStringAttributeName = "Smart.Data.Accessor.Attributes.AnsiStringAttribute";
     private const string CommandTimeoutAttributeName = "Smart.Data.Accessor.Attributes.CommandTimeoutAttribute";
     private const string TimeoutAttributeName = "Smart.Data.Accessor.Attributes.TimeoutAttribute";
     private const string InjectAttributeName = "Smart.Data.Accessor.Attributes.InjectAttribute";
@@ -639,77 +633,13 @@ internal static class AccessorModelBuilder
             var methodNaming = NamingAttributeHelper.Resolve(member.GetAttributes()) ?? classNaming ?? NamingConvention.None;
             var isTwoWaySql = (procedureName is null) && !isDirectSql && (builder is null);
 
+            var bindingScope = new ValueBindingScope(member, classSymbol, profileSymbol, typeMaps);
             var parameters = member.Parameters.Select(x =>
             {
-                string? dbTypeExpression = null;
-                int? size = null;
                 var direction = ParameterDirectionType.Input;
-                string? providerParamTypeName = null;
-                string? providerPropertyName = null;
-                string? providerValueExpression = null;
-                var sawNonGenericDbType = false;
-                var sawGenericDbType = false;
                 foreach (var attribute in x.GetAttributes())
                 {
-                    var attributeClass = attribute.AttributeClass;
-                    var attributeName = attributeClass?.ToDisplayString();
-                    if ((attributeName == DbTypeAttributeName) && (attribute.ConstructorArguments.Length > 0) && (attribute.ConstructorArguments[0].Value is int dbTypeValue))
-                    {
-                        if (EnumValueHelper.IsDefined(attribute.ConstructorArguments[0]))
-                        {
-                            dbTypeExpression = $"(global::System.Data.DbType){dbTypeValue}";
-                        }
-                        else
-                        {
-                            ReportUndefinedEnumValue(diagnostics, attribute, "DbType", attribute.ConstructorArguments[0], x.Locations.FirstOrDefault());
-                        }
-                        sawNonGenericDbType = true;
-                    }
-                    else if ((attributeClass is not null) && attributeClass.IsGenericType &&
-                             (attributeClass.OriginalDefinition.ToDisplayString() == DbTypeGenericAttributeName) &&
-                             (attributeClass.TypeArguments.Length > 0) &&
-                             (attribute.ConstructorArguments.Length > 0))
-                    {
-                        sawGenericDbType = true;
-                        var enumType = attributeClass.TypeArguments[0];
-                        var enumName = enumType.ToDisplayString(SymbolDisplayFormat.FullyQualifiedFormat);
-                        var rawEnumName = enumType.ToDisplayString();
-                        var ctorVal = attribute.ConstructorArguments[0].Value;
-                        if ((ctorVal is not null) && TryGetProviderDbTypeMapping(rawEnumName, out var providerName, out var propName, out var routeAsBclDbType))
-                        {
-                            var rawVal = Convert.ToInt64(ctorVal, CultureInfo.InvariantCulture)
-                                .ToString(CultureInfo.InvariantCulture);
-                            var enumValueExpression = rawVal.StartsWith("-", StringComparison.Ordinal) ? $"({enumName})({rawVal})" : $"({enumName}){rawVal}";
-                            if (routeAsBclDbType)
-                            {
-                                dbTypeExpression = enumValueExpression;
-                            }
-                            else
-                            {
-                                providerParamTypeName = providerName;
-                                providerPropertyName = propName;
-                                providerValueExpression = enumValueExpression;
-                            }
-                        }
-                        else
-                        {
-                            diagnostics.Add(new DiagnosticInfo(
-                                Diagnostics.DbTypeProviderEnumNotWhitelisted,
-                                x.Locations.FirstOrDefault(),
-                                member.Name,
-                                x.Name,
-                                rawEnumName));
-                        }
-                    }
-                    else if (attributeName == AnsiStringAttributeName)
-                    {
-                        dbTypeExpression ??= "global::System.Data.DbType.AnsiString";
-                    }
-                    else if ((attributeName == SqlSizeAttributeName) && (attribute.ConstructorArguments.Length > 0) && (attribute.ConstructorArguments[0].Value is int sizeValue))
-                    {
-                        size = sizeValue;
-                    }
-                    else if ((attributeName == DirectionAttributeName) && (attribute.ConstructorArguments.Length > 0) && (attribute.ConstructorArguments[0].Value is int directionValue))
+                    if ((attribute.AttributeClass?.ToDisplayString() == DirectionAttributeName) && (attribute.ConstructorArguments.Length > 0) && (attribute.ConstructorArguments[0].Value is int directionValue))
                     {
                         if (!EnumValueHelper.IsDefined(attribute.ConstructorArguments[0]))
                         {
@@ -726,24 +656,6 @@ internal static class AccessorModelBuilder
                         };
                     }
                 }
-                if (sawNonGenericDbType && sawGenericDbType)
-                {
-                    diagnostics.Add(new DiagnosticInfo(
-                        Diagnostics.DbTypeAttributeConflict,
-                        x.Locations.FirstOrDefault(),
-                        member.Name,
-                        x.Name));
-                }
-
-                // OUT / InputOutput パラメータは具体的な DbType を必要とする(無いと sql_variant 扱いになる)。
-                // 明示的な [DbType] / プロバイダ DbType が無ければ CLR 型から推論する。
-                // OUT / InputOutput parameters need a concrete DbType (otherwise sql_variant).
-                // Infer it from the CLR type when no explicit [DbType] / provider DbType is present.
-                if ((dbTypeExpression is null) && (providerParamTypeName is null) &&
-                    (direction is ParameterDirectionType.Output or ParameterDirectionType.InputOutput))
-                {
-                    dbTypeExpression = InferDbTypeExpression(x.Type);
-                }
 
                 var refKind = x.RefKind switch
                 {
@@ -751,41 +663,21 @@ internal static class AccessorModelBuilder
                     RefKind.Ref => ParameterRefKind.Ref,
                     _ => ParameterRefKind.None
                 };
-                var enumUnderlying = x.Type.GetEnumUnderlyingType();
-                var enumUnderlyingName = enumUnderlying?.ToDisplayString(SymbolDisplayFormat.FullyQualifiedFormat);
-                var isNullableEnumParam = (enumUnderlying is not null) && (x.Type is INamedTypeSymbol { ConstructedFrom.SpecialType: SpecialType.System_Nullable_T });
-
-                // このパラメータの [TypeHandler<>] を member → method → class → profile のスコープ鎖で解決する。
-                // 解決できれば束縛値は TConverter.ToDb(...) 経由で書き込む。構造パラメータは converter を持たない。
-                // Resolve a [TypeHandler<>] for this parameter across the member -> method -> class -> profile scope chain.
-                // When present, the bound value is written via TConverter.ToDb(...). Structural parameters never carry a converter.
-                string? converterName = null;
-                var converterNullableValue = false;
-                string? converterDbName = null;
-                string? converterClrName = null;
-                if ((x.Type.ToDisplayString() != WellKnownTypeNames.CancellationToken) &&
-                    !x.Type.InheritsFrom(WellKnownTypeNames.DbConnection) && !x.Type.InheritsFrom(WellKnownTypeNames.DbTransaction))
+                var isCancellationToken = x.Type.ToDisplayString() == WellKnownTypeNames.CancellationToken;
+                var isDbConnection = x.Type.InheritsFrom(WellKnownTypeNames.DbConnection);
+                var isDbTransaction = x.Type.InheritsFrom(WellKnownTypeNames.DbTransaction);
+                var binding = ValueBindingInfo.None;
+                ValueBindingInfo? elementBinding = null;
+                if (!isCancellationToken && !isDbConnection && !isDbTransaction)
                 {
-                    var paramScope = new ConverterResolver.Scope(member, classSymbol, profileSymbol);
-                    if (ConverterResolver.Resolve(diagnostics, member, x.Name, x.GetAttributes(), x.Type, paramScope) is { } paramConv)
-                    {
-                        converterName = paramConv.ConverterTypeFullName;
-                        converterNullableValue = (x.Type is INamedTypeSymbol namedType) && namedType.IsGenericType &&
-                            (namedType.ConstructedFrom.SpecialType == SpecialType.System_Nullable_T);
-                        converterDbName = paramConv.DbType.ToDisplayString(SymbolDisplayFormat.FullyQualifiedFormat);
-                        converterClrName = paramConv.ClrType.ToDisplayString(SymbolDisplayFormat.FullyQualifiedFormat);
-                    }
-                }
-
-                // 明示的な [DbType]/[AnsiString]、プロバイダ DbType、converter のいずれも効かないとき、class/profile の [TypeMap] が DbType を与える
-                // (converter は値を TDb に書き換えるので、その DbType は CLR 型ではなく converter が決める)。
-                // A class/profile [TypeMap] supplies the DbType when no explicit [DbType]/[AnsiString], provider DbType, or
-                // converter applies (a converter rewrites the value to TDb, so its DbType is governed by the converter, not the CLR type).
-                if ((dbTypeExpression is null) && (converterName is null) && (providerParamTypeName is null) &&
-                    MappingAttributeHelper.TryGetTypeMap(x.Type, typeMaps, out var typeMap))
-                {
-                    dbTypeExpression = typeMap.DbTypeExpression;
-                    size ??= typeMap.Size;
+                    var problems = new List<ValueBindingProblem>();
+                    (binding, elementBinding) = ValueBindingResolver.ResolveWithElement(
+                        x.Type,
+                        x.GetAttributes(),
+                        bindingScope,
+                        direction is ParameterDirectionType.Output or ParameterDirectionType.InputOutput,
+                        problems);
+                    ValueBindingDiagnostics.Report(diagnostics, problems, member, x.Name, x.Locations.FirstOrDefault());
                 }
 
                 // [Procedure]/[DirectSql] メソッドの POCO 引数は public プロパティ 1 つにつき 1 パラメータへ展開される(引数自体は束縛しない)。
@@ -797,7 +689,7 @@ internal static class AccessorModelBuilder
                     (x.RefKind == RefKind.None) &&
                     IsPocoParameter(x.Type))
                 {
-                    pocoProperties = BuildPocoProperties(diagnostics, member, classSymbol, profileSymbol, (INamedTypeSymbol)x.Type, x.Name, methodNaming);
+                    pocoProperties = BuildPocoProperties(diagnostics, bindingScope, (INamedTypeSymbol)x.Type, x.Name, methodNaming);
                 }
 
                 // SDA0508: /*@ arg.Member */ の最初のメンバーの候補(アクセサから参照できるフィールド・プロパティ・イベント)。
@@ -807,35 +699,29 @@ internal static class AccessorModelBuilder
                 var implicitNames = default(EquatableArray<string>);
                 var implicitPathNames = default(EquatableArray<string>);
                 var implicitStaticMembers = default(EquatableArray<string>);
+                var memberBindings = default(EquatableArray<MemberBinding>);
                 if (isTwoWaySql && (x.RefKind != RefKind.Out) && IsPocoParameter(x.Type))
                 {
                     (implicitNames, implicitPathNames, implicitStaticMembers) = CollectImplicitNames(compilation, classSymbol, member, (INamedTypeSymbol)x.Type, injectNames);
+                    memberBindings = BuildMemberBindings(compilation, bindingScope, (INamedTypeSymbol)x.Type);
                 }
 
                 return new ParameterModel(
                     x.Name,
                     x.Type.ToDisplayString(SymbolDisplayFormat.FullyQualifiedFormat),
-                    x.Type.ToDisplayString() == WellKnownTypeNames.CancellationToken,
-                    x.Type.InheritsFrom(WellKnownTypeNames.DbConnection),
-                    x.Type.InheritsFrom(WellKnownTypeNames.DbTransaction),
+                    isCancellationToken,
+                    isDbConnection,
+                    isDbTransaction,
                     direction,
                     refKind,
-                    dbTypeExpression,
-                    size,
-                    enumUnderlyingName,
-                    isNullableEnumParam,
-                    providerParamTypeName,
-                    providerPropertyName,
-                    providerValueExpression,
-                    converterName,
-                    converterNullableValue,
-                    converterDbName,
-                    converterClrName,
+                    binding,
+                    elementBinding,
                     pocoProperties is { } pp ? new EquatableArray<PocoBindProperty>(pp) : (EquatableArray<PocoBindProperty>?)null,
                     new EquatableArray<string>(memberNames),
                     implicitNames,
                     implicitPathNames,
-                    implicitStaticMembers);
+                    implicitStaticMembers,
+                    memberBindings);
             }).ToList();
 
             // 接続の供給元と実行時設定を決め、戻り値の形と結果マッピングを検証する。
@@ -1129,8 +1015,7 @@ internal static class AccessorModelBuilder
             };
             if (scalarSymbol is not null)
             {
-                var returnScope = new ConverterResolver.Scope(member, classSymbol, profileSymbol);
-                if (ConverterResolver.Resolve(diagnostics, member, "return", member.GetReturnTypeAttributes(), scalarSymbol, returnScope) is { } scalarConv)
+                if (ValueBindingDiagnostics.ResolveConverter(diagnostics, member, "return", member.GetReturnTypeAttributes(), scalarSymbol, classSymbol, profileSymbol) is { } scalarConv)
                 {
                     scalarConverterName = scalarConv.ConverterTypeFullName;
                     scalarConverterDbType = scalarConv.DbType.ToDisplayString(SymbolDisplayFormat.FullyQualifiedFormat);
@@ -1703,54 +1588,6 @@ internal static class AccessorModelBuilder
         return false;
     }
 
-    private static bool TryGetProviderDbTypeMapping(
-        string enumFullyQualifiedName,
-        out string providerParameterTypeFullName,
-        out string providerPropertyName,
-        out bool routeAsBclDbType)
-    {
-        // Map supported enums to parameter types and properties; route DbType through the standard path.
-        // 対応する enum をパラメータ型とプロパティに対応付け、DbType は標準経路で処理する。
-        switch (enumFullyQualifiedName)
-        {
-            case "System.Data.DbType":
-                providerParameterTypeFullName = "global::System.Data.Common.DbParameter";
-                providerPropertyName = "DbType";
-                routeAsBclDbType = true;
-                return true;
-            case "System.Data.SqlDbType":
-                providerParameterTypeFullName = "global::Microsoft.Data.SqlClient.SqlParameter";
-                providerPropertyName = "SqlDbType";
-                routeAsBclDbType = false;
-                return true;
-            case "MySql.Data.MySqlClient.MySqlDbType":
-                providerParameterTypeFullName = "global::MySql.Data.MySqlClient.MySqlParameter";
-                providerPropertyName = "MySqlDbType";
-                routeAsBclDbType = false;
-                return true;
-            case "MySqlConnector.MySqlDbType":
-                providerParameterTypeFullName = "global::MySqlConnector.MySqlParameter";
-                providerPropertyName = "MySqlDbType";
-                routeAsBclDbType = false;
-                return true;
-            case "NpgsqlTypes.NpgsqlDbType":
-                providerParameterTypeFullName = "global::Npgsql.NpgsqlParameter";
-                providerPropertyName = "NpgsqlDbType";
-                routeAsBclDbType = false;
-                return true;
-            case "Oracle.ManagedDataAccess.Client.OracleDbType":
-                providerParameterTypeFullName = "global::Oracle.ManagedDataAccess.Client.OracleParameter";
-                providerPropertyName = "OracleDbType";
-                routeAsBclDbType = false;
-                return true;
-            default:
-                providerParameterTypeFullName = string.Empty;
-                providerPropertyName = string.Empty;
-                routeAsBclDbType = false;
-                return false;
-        }
-    }
-
     private static ReturnShape? ClassifyReturn(
         ITypeSymbol returnType,
         out string? scalarName,
@@ -1948,15 +1785,13 @@ internal static class AccessorModelBuilder
         INamedTypeSymbol? profileSymbol,
         NamingConvention naming)
     {
-        var scope = new ConverterResolver.Scope(method, classSymbol, profileSymbol);
-
         // プロパティの [TypeHandler<>] を member → method → class → profile のスコープ鎖で解決・検証し、成功時は reader 側の
         // 束縛(TDb 読み取りメソッド ＋ converter FQN)を組む。無い／無効なときは null を返す。
         // Resolve + validate the [TypeHandler<>] for a property across the member -> method -> class -> profile scope chain
         // and, on success, build the reader-side binding (TDb read method + converter FQN). Returns null when absent/invalid.
         ConverterReadBinding? ResolveConverterBinding(ISymbol member, ITypeSymbol type)
         {
-            var converter = ConverterResolver.Resolve(diagnostics, method, member.Name, member.GetAttributes(), type, scope);
+            var converter = ValueBindingDiagnostics.ResolveConverter(diagnostics, method, member.Name, member.GetAttributes(), type, classSymbol, profileSymbol);
             if (converter is null)
             {
                 return null;
@@ -2395,55 +2230,15 @@ internal static class AccessorModelBuilder
             .Any(static x => (x.DeclaredAccessibility == Accessibility.Public) && (x.GetMethod is not null));
     }
 
-    private static string? InferDbTypeExpression(ITypeSymbol type)
-    {
-        // Infer a concrete DbType for output parameters to avoid SQL Server's sql_variant fallback.
-        // SQL Server の sql_variant を避けるため、出力パラメータの具体的な DbType を推論する。
-        var resolvedType = ConverterScopeHelper.UnwrapNullable(type);
-        if ((resolvedType.TypeKind == TypeKind.Enum) && (resolvedType is INamedTypeSymbol namedType) && (namedType.EnumUnderlyingType is { } underlyingType))
-        {
-            resolvedType = underlyingType;
-        }
-        return resolvedType.SpecialType switch
-        {
-            SpecialType.System_Boolean => "global::System.Data.DbType.Boolean",
-            SpecialType.System_Byte => "global::System.Data.DbType.Byte",
-            SpecialType.System_SByte => "global::System.Data.DbType.SByte",
-            SpecialType.System_Int16 => "global::System.Data.DbType.Int16",
-            SpecialType.System_UInt16 => "global::System.Data.DbType.UInt16",
-            SpecialType.System_Int32 => "global::System.Data.DbType.Int32",
-            SpecialType.System_UInt32 => "global::System.Data.DbType.UInt32",
-            SpecialType.System_Int64 => "global::System.Data.DbType.Int64",
-            SpecialType.System_UInt64 => "global::System.Data.DbType.UInt64",
-            SpecialType.System_Single => "global::System.Data.DbType.Single",
-            SpecialType.System_Double => "global::System.Data.DbType.Double",
-            SpecialType.System_Decimal => "global::System.Data.DbType.Decimal",
-            SpecialType.System_String => "global::System.Data.DbType.String",
-            SpecialType.System_DateTime => "global::System.Data.DbType.DateTime",
-            SpecialType.System_Char => "global::System.Data.DbType.StringFixedLength",
-            _ when resolvedType is IArrayTypeSymbol { ElementType.SpecialType: SpecialType.System_Byte } => "global::System.Data.DbType.Binary",
-            _ => resolvedType.ToDisplayString() switch
-            {
-                WellKnownTypeNames.Guid => "global::System.Data.DbType.Guid",
-                WellKnownTypeNames.DateTimeOffset => "global::System.Data.DbType.DateTimeOffset",
-                WellKnownTypeNames.TimeSpan => "global::System.Data.DbType.Time",
-                _ => null
-            }
-        };
-    }
-
     private static List<PocoBindProperty> BuildPocoProperties(
         List<DiagnosticInfo> diagnostics,
-        IMethodSymbol method,
-        INamedTypeSymbol classSymbol,
-        INamedTypeSymbol? profileSymbol,
+        in ValueBindingScope scope,
         INamedTypeSymbol pocoType,
         string argName,
         NamingConvention naming)
     {
         // Expand readable POCO properties into parameter bindings using their attributes.
         // POCO の読み取り可能なプロパティを、属性に従ってパラメータ束縛に展開する。
-        var scope = new ConverterResolver.Scope(method, classSymbol, profileSymbol);
         var list = new List<PocoBindProperty>();
         foreach (var property in EntityPropertyHelper.GetInstanceProperties(pocoType))
         {
@@ -2456,8 +2251,6 @@ internal static class AccessorModelBuilder
                 continue;
             }
 
-            string? dbTypeExpression = null;
-            int? size = null;
             var direction = ParameterDirectionType.Input;
             string? paramName = null;
             foreach (var attribute in property.GetAttributes())
@@ -2466,25 +2259,6 @@ internal static class AccessorModelBuilder
                 if ((attributeName == NameAttributeName) && (attribute.ConstructorArguments.Length > 0) && (attribute.ConstructorArguments[0].Value is string name) && !String.IsNullOrEmpty(name))
                 {
                     paramName = name;
-                }
-                else if ((attributeName == DbTypeAttributeName) && (attribute.ConstructorArguments.Length > 0) && (attribute.ConstructorArguments[0].Value is int dbTypeValue))
-                {
-                    if (EnumValueHelper.IsDefined(attribute.ConstructorArguments[0]))
-                    {
-                        dbTypeExpression = $"(global::System.Data.DbType){dbTypeValue}";
-                    }
-                    else
-                    {
-                        ReportUndefinedEnumValue(diagnostics, attribute, "DbType", attribute.ConstructorArguments[0], property.Locations.FirstOrDefault());
-                    }
-                }
-                else if (attributeName == AnsiStringAttributeName)
-                {
-                    dbTypeExpression ??= "global::System.Data.DbType.AnsiString";
-                }
-                else if ((attributeName == SqlSizeAttributeName) && (attribute.ConstructorArguments.Length > 0) && (attribute.ConstructorArguments[0].Value is int sizeValue))
-                {
-                    size = sizeValue;
                 }
                 else if ((attributeName == DirectionAttributeName) && (attribute.ConstructorArguments.Length > 0) && (attribute.ConstructorArguments[0].Value is int directionValue))
                 {
@@ -2503,52 +2277,43 @@ internal static class AccessorModelBuilder
                 }
             }
 
-            // プロパティ(または method/class/profile スコープ)の [TypeHandler<>] が値を変換する：入力は ToDb 経由、
-            // OUT は TDb として読んでから FromDb。DB パラメータの DbType は CLR プロパティ型ではなく TDb が決める。
-            // A [TypeHandler<>] on the property (or method/class/profile scope) converts the value: input via ToDb, OUT
-            // read as TDb then FromDb. The DB parameter's DbType is then governed by TDb, not the CLR property type.
-            string? converterName = null;
-            string? converterDbTypeName = null;
-            string? converterClrTypeName = null;
-            ITypeSymbol? converterDbType = null;
-            var converterNullable = false;
-            if (ConverterResolver.Resolve(diagnostics, method, property.Name, property.GetAttributes(), property.Type, scope) is { } converter)
-            {
-                converterName = converter.ConverterTypeFullName;
-                converterDbType = converter.DbType;
-                converterDbTypeName = converter.DbType.ToDisplayString(SymbolDisplayFormat.FullyQualifiedFormat);
-                converterClrTypeName = converter.ClrType.ToDisplayString(SymbolDisplayFormat.FullyQualifiedFormat);
-                converterNullable = (property.Type is INamedTypeSymbol namedType) && namedType.IsGenericType &&
-                    (namedType.ConstructedFrom.SpecialType == SpecialType.System_Nullable_T);
-            }
+            var problems = new List<ValueBindingProblem>();
+            var binding = ValueBindingResolver.Resolve(property.Type, property.GetAttributes(), scope, direction != ParameterDirectionType.Input, problems);
+            ValueBindingDiagnostics.Report(diagnostics, problems, scope.Method, property.Name, property.Locations.FirstOrDefault());
 
-            // OUT / InputOutput は具体的な DbType を必要とする(InferDbTypeExpression 参照)。converter があれば TDb(DB 側の型)から、
-            // 無ければ CLR プロパティ型から推論する。
-            // OUT / InputOutput need a concrete DbType (see InferDbTypeExpression); with a converter it is inferred from TDb (the DB-side type), otherwise from the CLR property type.
-            if ((dbTypeExpression is null) && (direction != ParameterDirectionType.Input))
-            {
-                dbTypeExpression = InferDbTypeExpression(converterDbType ?? property.Type);
-            }
-
-            var enumUnderlying = property.Type.GetEnumUnderlyingType();
-            var enumUnderlyingName = enumUnderlying?.ToDisplayString(SymbolDisplayFormat.FullyQualifiedFormat);
-            var isNullableEnumProperty = (enumUnderlying is not null) && (property.Type is INamedTypeSymbol { ConstructedFrom.SpecialType: SpecialType.System_Nullable_T });
             list.Add(new PocoBindProperty(
                 property.Name,
                 paramName ?? NameConverter.Convert(property.Name, naming),
                 property.Type.ToDisplayString(SymbolDisplayFormat.FullyQualifiedFormat),
                 direction,
-                dbTypeExpression,
-                size,
-                enumUnderlyingName,
-                isNullableEnumProperty,
-                $"__op_{argName}_{property.Name}",
-                converterName,
-                converterDbTypeName,
-                converterClrTypeName,
-                converterNullable));
+                binding,
+                $"__op_{argName}_{property.Name}"));
         }
         return list;
+    }
+
+    private static EquatableArray<MemberBinding> BuildMemberBindings(Compilation compilation, in ValueBindingScope scope, INamedTypeSymbol type)
+    {
+        var list = new List<MemberBinding>();
+        foreach (var property in EntityPropertyHelper.GetInstanceProperties(type))
+        {
+            if ((property.GetMethod is not { } getter) || !compilation.IsSymbolAccessibleWithin(getter, scope.Container))
+            {
+                continue;
+            }
+
+            var problems = new List<ValueBindingProblem>();
+            var (binding, elementBinding) = ValueBindingResolver.ResolveWithElement(property.Type, property.GetAttributes(), scope, false, problems);
+            if (binding.IsEmpty && (elementBinding?.IsEmpty ?? true) && (problems.Count == 0))
+            {
+                continue;
+            }
+
+            var diagnostics = new List<DiagnosticInfo>();
+            ValueBindingDiagnostics.Report(diagnostics, problems, scope.Method, property.Name, property.Locations.FirstOrDefault());
+            list.Add(new MemberBinding(property.Name, binding, elementBinding, new EquatableArray<DiagnosticInfo>(diagnostics)));
+        }
+        return new EquatableArray<MemberBinding>(list);
     }
 
     // POCO 引数が寄与する OUT/InputOutput 束縛(書き戻し先 = {argName}.{property})。
@@ -2562,10 +2327,8 @@ internal static class AccessorModelBuilder
                     pp.ParamName,
                     pp.HandleName,
                     $"{CSharpIdentifier.Escape(x.Name)}.{CSharpIdentifier.Escape(pp.PropertyName)}",
-                    // converter があれば OUT 値は TDb として読む(その後 FromDb)。無ければ TClr として読む。
-                    // With a converter the OUT value is read as TDb (then FromDb); otherwise as TClr.
-                    pp.ConverterTypeFullName is null ? pp.TypeFullName : pp.ConverterDbTypeFullName!,
-                    pp.ConverterTypeFullName)));
+                    pp.TypeFullName,
+                    pp.Binding.Converter)));
 
     private static bool HasDataMethodAttribute(IMethodSymbol method)
     {
@@ -2742,27 +2505,31 @@ internal static class AccessorModelBuilder
                     ParameterDirectionType.ReturnValue => NodeEmitter.Direction.ReturnValue,
                     _ => NodeEmitter.Direction.Input
                 };
-                if ((parameterModel.DbTypeExpression is null) && (parameterModel.Size is null) &&
-                    (direction == NodeEmitter.Direction.Input) && (parameterModel.EnumUnderlyingFullName is null) &&
-                    (parameterModel.ProviderParameterTypeFullName is null) && (parameterModel.ConverterTypeFullName is null))
+                return new NodeEmitter.ParameterAttributes
+                {
+                    Binding = parameterModel.Binding,
+                    ElementBinding = parameterModel.ElementBinding,
+                    Direction = direction,
+                    OutputHandleName = direction == NodeEmitter.Direction.Input ? null : $"__op_{parameterModel.Name}"
+                };
+            },
+            name =>
+            {
+                if (FindMemberBinding(paramMap, name) is not { } binding)
                 {
                     return null;
                 }
+                foreach (var diagnostic in binding.Diagnostics)
+                {
+                    if (!diagnostics.Contains(diagnostic))
+                    {
+                        diagnostics.Add(diagnostic);
+                    }
+                }
                 return new NodeEmitter.ParameterAttributes
                 {
-                    DbTypeExpression = parameterModel.DbTypeExpression,
-                    Size = parameterModel.Size,
-                    Direction = direction,
-                    OutputHandleName = direction == NodeEmitter.Direction.Input ? null : $"__op_{parameterModel.Name}",
-                    EnumUnderlyingFullName = parameterModel.EnumUnderlyingFullName,
-                    IsNullableEnum = parameterModel.IsNullableEnum,
-                    ProviderParameterTypeFullName = parameterModel.ProviderParameterTypeFullName,
-                    ProviderPropertyName = parameterModel.ProviderPropertyName,
-                    ProviderValueExpression = parameterModel.ProviderValueExpression,
-                    ConverterTypeFullName = parameterModel.ConverterTypeFullName,
-                    ConverterValueIsNullable = parameterModel.ConverterValueIsNullable,
-                    ConverterDbTypeFullName = parameterModel.ConverterDbTypeFullName,
-                    ConverterClrTypeFullName = parameterModel.ConverterClrTypeFullName
+                    Binding = binding.Binding,
+                    ElementBinding = binding.ElementBinding
                 };
             },
             bindMarker);
@@ -2937,5 +2704,22 @@ internal static class AccessorModelBuilder
             index++;
         }
         return index;
+    }
+
+    private static MemberBinding? FindMemberBinding(Dictionary<string, ParameterModel> paramMap, string name)
+    {
+        var dot = name.IndexOf('.');
+        if ((dot < 0) || !paramMap.TryGetValue(TrimVerbatim(name[..dot]), out var parameterModel))
+        {
+            return null;
+        }
+
+        var member = name[(dot + 1)..];
+        var memberName = ReadIdentifier(member);
+        if ((memberName.Length == 0) || ((CountVerbatim(member, 0) + memberName.Length) != member.Length))
+        {
+            return null;
+        }
+        return parameterModel.MemberBindings.FirstOrDefault(x => x.Name == memberName);
     }
 }

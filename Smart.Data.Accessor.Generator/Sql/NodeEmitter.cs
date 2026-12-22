@@ -56,30 +56,10 @@ internal static class NodeEmitter
     // Holds parameter binding settings derived from method argument attributes.
     public sealed class ParameterAttributes
     {
-        public string? DbTypeExpression { get; init; }
-        public int? Size { get; init; }
+        public ValueBindingInfo Binding { get; init; } = ValueBindingInfo.None;
+        public ValueBindingInfo? ElementBinding { get; init; }
         public Direction Direction { get; init; } = Direction.Input;
         public string? OutputHandleName { get; init; }
-
-        // 単独の引数を束縛するときに列挙型を基底型へ変換し、実行時の型変換を避ける。
-        // Convert a bare enum argument to its underlying type to avoid runtime conversion.
-        public string? EnumUnderlyingFullName { get; init; }
-
-        public bool IsNullableEnum { get; init; }
-
-        // プロバイダー固有のパラメータ型設定。
-        // Provider-specific parameter type settings.
-        public string? ProviderParameterTypeFullName { get; init; }
-        public string? ProviderPropertyName { get; init; }
-        public string? ProviderValueExpression { get; init; }
-
-        // 型ハンドラーを使用する入力値の変換設定。
-        // Input conversion settings for a type handler.
-        public string? ConverterTypeFullName { get; init; }
-        public bool ConverterValueIsNullable { get; init; }
-
-        public string? ConverterDbTypeFullName { get; init; }
-        public string? ConverterClrTypeFullName { get; init; }
     }
 
     public enum Direction
@@ -91,18 +71,19 @@ internal static class NodeEmitter
     }
 
     public static EmitResult Emit(IReadOnlyList<NodeBase> nodes, ISet<string> knownParameters)
-        => Emit(nodes, knownParameters, _ => null, '@');
+        => Emit(nodes, knownParameters, _ => null, _ => null, '@');
 
     public static EmitResult Emit(
         IReadOnlyList<NodeBase> nodes,
         ISet<string> knownParameters,
         Func<string, ParameterAttributes?> attributeLookup)
-        => Emit(nodes, knownParameters, attributeLookup, '@');
+        => Emit(nodes, knownParameters, attributeLookup, _ => null, '@');
 
     public static EmitResult Emit(
         IReadOnlyList<NodeBase> nodes,
         ISet<string> knownParameters,
         Func<string, ParameterAttributes?> attributeLookup,
+        Func<string, ParameterAttributes?> memberLookup,
         char bindMarker)
     {
         var sb = new StringBuilder();
@@ -146,82 +127,55 @@ internal static class NodeEmitter
                         undefined.Add(parameterNode.Name);
                     }
                     var parameterName = bindMarker + "p" + counter++;
+                    var nameLiteral = CodeExpressionHelper.StringLiteral(parameterName);
                     var attributes = attributeLookup(root);
-                    var sizeArg = attributes?.Size is { } size ? ", " + size.ToString(CultureInfo.InvariantCulture) : string.Empty;
                     var direction = attributes?.Direction ?? Direction.Input;
-                    // メンバー参照の末端型はここでは不明なため、単独の引数だけに変換設定を適用する。
-                    // The leaf type of a member access is unknown here, so apply conversions only to bare arguments.
-                    var valueExpression = parameterNode.Name;
-                    var inMethod = "AddInParameter";
-                    if (!parameterNode.Name.Contains('.'))
+                    var binding = attributes?.Binding ?? ValueBindingInfo.None;
+                    var elementBinding = attributes?.ElementBinding;
+                    if (parameterNode.Name.Contains('.'))
                     {
-                        if (attributes?.ConverterTypeFullName is { } converter)
-                        {
-                            inMethod = CodeExpressionHelper.AddInParameterConverter(converter, attributes.ConverterDbTypeFullName!, attributes.ConverterClrTypeFullName!);
-                        }
-                        else if (attributes?.EnumUnderlyingFullName is { } enumUnderlying)
-                        {
-                            valueExpression = CodeExpressionHelper.EnumCastValue(enumUnderlying, attributes.IsNullableEnum, parameterNode.Name);
-                        }
+                        var memberAttributes = direction == Direction.Input ? memberLookup(parameterNode.Name) : null;
+                        binding = memberAttributes?.Binding ?? ValueBindingInfo.None;
+                        elementBinding = memberAttributes?.ElementBinding;
                     }
-                    var hasProvider = (attributes?.ProviderParameterTypeFullName is not null)
-                        && (attributes.ProviderPropertyName is not null)
-                        && (attributes.ProviderValueExpression is not null);
                     if (parameterNode.IsMultiple)
                     {
                         hasDynamicSql = true;
                         requiresIEnumerable = true;
-                        sb.Append("global::Smart.Data.Accessor.Helpers.ExecuteHelper.AddInParameters(__sb, __cmd, ")
-                            .Append(CodeExpressionHelper.StringLiteral(parameterName))
-                            .Append(", ")
-                            .Append(parameterNode.Name)
-                            .Append(CodeExpressionHelper.DbTypeSizeArgs(attributes?.DbTypeExpression, null))
-                            .Append(");\n");
+                        sb.Append(InParameters(nameLiteral, parameterNode.Name, elementBinding ?? binding with { EnumUnderlyingFullName = null, Provider = null, Converter = null })).Append(";\n");
                     }
                     else if (direction == Direction.Input)
                     {
-                        sb.Append("__sb.Append(").Append(CodeExpressionHelper.StringLiteral(parameterName)).Append(");\n");
+                        sb.Append("__sb.Append(").Append(nameLiteral).Append(");\n");
                         staticSql.Append(parameterName);
-                        if (hasProvider)
-                        {
-                            var providerSizeArg = attributes?.Size is { } providerSize
-                                ? ", size: " + providerSize.ToString(CultureInfo.InvariantCulture)
-                                : string.Empty;
-                            EmitParamLine(
-                                $"(({attributes!.ProviderParameterTypeFullName})global::Smart.Data.Accessor.Helpers.ExecuteHelper.{inMethod}(__cmd, {CodeExpressionHelper.StringLiteral(parameterName)}, {valueExpression}{providerSizeArg})).{attributes.ProviderPropertyName} = {attributes.ProviderValueExpression};");
-                        }
-                        else
-                        {
-                            EmitParamLine(
-                                $"global::Smart.Data.Accessor.Helpers.ExecuteHelper.{inMethod}(__cmd, {CodeExpressionHelper.StringLiteral(parameterName)}, {valueExpression}{CodeExpressionHelper.DbTypeSizeArgs(attributes?.DbTypeExpression, attributes?.Size)});");
-                        }
+                        EmitParamLine(CodeExpressionHelper.InParameter("__cmd", nameLiteral, parameterNode.Name, binding) + ";");
                     }
                     else
                     {
-                        var dbTypeExpression = attributes?.DbTypeExpression ?? "global::System.Data.DbType.Object";
+                        var dbTypeExpression = binding.DbTypeExpression ?? "global::System.Data.DbType.Object";
+                        var sizeArg = binding.Size is { } size ? ", " + size.ToString(CultureInfo.InvariantCulture) : string.Empty;
                         var handle = attributes?.OutputHandleName ?? $"__op_{parameterNode.Name}";
                         outputBindings.Add(new OutputBinding(parameterNode.Name, handle));
-                        sb.Append("__sb.Append(").Append(CodeExpressionHelper.StringLiteral(parameterName)).Append(");\n");
+                        sb.Append("__sb.Append(").Append(nameLiteral).Append(");\n");
                         staticSql.Append(parameterName);
                         switch (direction)
                         {
                             case Direction.Output:
                                 EmitParamLine(
-                                    $"{handle} = global::Smart.Data.Accessor.Helpers.ExecuteHelper.AddOutParameter(__cmd, {CodeExpressionHelper.StringLiteral(parameterName)}, {dbTypeExpression}{sizeArg});");
+                                    $"{handle} = global::Smart.Data.Accessor.Helpers.ExecuteHelper.AddOutParameter(__cmd, {nameLiteral}, {dbTypeExpression}{sizeArg});");
                                 break;
                             case Direction.InputOutput:
                                 EmitParamLine(
-                                    $"{handle} = global::Smart.Data.Accessor.Helpers.ExecuteHelper.AddInOutParameter(__cmd, {CodeExpressionHelper.StringLiteral(parameterName)}, {valueExpression}, {dbTypeExpression}{sizeArg});");
+                                    $"{handle} = global::Smart.Data.Accessor.Helpers.ExecuteHelper.AddInOutParameter(__cmd, {nameLiteral}, {CodeExpressionHelper.ConvertedValue(parameterNode.Name, binding)}, {dbTypeExpression}{sizeArg});");
                                 break;
                             case Direction.ReturnValue:
                                 EmitParamLine(
-                                    $"{handle} = global::Smart.Data.Accessor.Helpers.ExecuteHelper.AddReturnValueParameter(__cmd, {CodeExpressionHelper.StringLiteral(parameterName)}, {dbTypeExpression});");
+                                    $"{handle} = global::Smart.Data.Accessor.Helpers.ExecuteHelper.AddReturnValueParameter(__cmd, {nameLiteral}, {dbTypeExpression});");
                                 break;
                         }
-                        if (hasProvider && (direction is Direction.Output or Direction.InputOutput))
+                        if ((binding.Provider is { } provider) && (direction is Direction.Output or Direction.InputOutput))
                         {
-                            EmitParamLine(
-                                $"(({attributes!.ProviderParameterTypeFullName}){handle}).{attributes.ProviderPropertyName} = {attributes.ProviderValueExpression};");
+                            EmitParamLine($"(({provider.ParameterTypeFullName}){handle}).{provider.PropertyName} = {provider.ValueExpression};");
                         }
                     }
                     break;
@@ -248,5 +202,13 @@ internal static class NodeEmitter
             undefined,
             requiresIEnumerable,
             outputBindings);
+    }
+
+    private static string InParameters(string nameLiteral, string valueExpression, ValueBindingInfo element)
+    {
+        var bind = (element.EnumUnderlyingFullName is not null) || (element.Provider is not null) || (element.Converter is not null)
+            ? $", static (__c, __n, __v) => {CodeExpressionHelper.InParameter("__c", "__n", "__v", element)}"
+            : CodeExpressionHelper.DbTypeSizeArgs(element.DbTypeExpression, element.Size);
+        return $"{CodeExpressionHelper.ExecuteHelper}.AddInParameters(__sb, __cmd, {nameLiteral}, {valueExpression}{bind})";
     }
 }

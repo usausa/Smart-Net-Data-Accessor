@@ -124,7 +124,6 @@ internal static class StandardSourceBuilder
 
     private static void EmitDelete(SourceBuilder builder, DeleteModel model)
     {
-        var keyColumns = model.Columns.Where(static x => x.Flags.IsKey()).ToList();
         var bindParams = SqlEmit.BindParams(model.ValueParams);
 
         var sql = new StringBuilder();
@@ -138,8 +137,7 @@ internal static class StandardSourceBuilder
                 {
                     sql.Append(" AND ");
                 }
-                var column = i < keyColumns.Count ? keyColumns[i].ColumnName : bindParams[i].ColumnName;
-                sql.Append(Quote(column)).Append(" = ").Append(model.BindMarker).Append(bindParams[i].Name);
+                sql.Append(Quote(bindParams[i].ColumnName)).Append(" = ").Append(model.BindMarker).Append(bindParams[i].Name);
             }
         }
 
@@ -195,7 +193,6 @@ internal static class StandardSourceBuilder
             return;
         }
 
-        var keyColumns = model.Columns.Where(static x => x.Flags.IsKey()).ToList();
         var bindParams = SqlEmit.BindParams(model.ValueParams);
 
         var sql = new StringBuilder();
@@ -209,8 +206,7 @@ internal static class StandardSourceBuilder
                 {
                     sql.Append(" AND ");
                 }
-                var column = i < keyColumns.Count ? keyColumns[i].ColumnName : bindParams[i].ColumnName;
-                sql.Append(Quote(column)).Append(" = ").Append(model.BindMarker).Append(bindParams[i].Name);
+                sql.Append(Quote(bindParams[i].ColumnName)).Append(" = ").Append(model.BindMarker).Append(bindParams[i].Name);
             }
         }
 

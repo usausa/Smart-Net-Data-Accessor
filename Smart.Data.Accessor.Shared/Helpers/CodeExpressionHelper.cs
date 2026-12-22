@@ -21,11 +21,40 @@ internal static class CodeExpressionHelper
     {
         if (dbTypeExpression is null)
         {
-            return string.Empty;
+            return SizeArg(size);
         }
         return size is { } sizeValue
             ? $", {dbTypeExpression}, {sizeValue.ToString(CultureInfo.InvariantCulture)}"
             : $", {dbTypeExpression}";
+    }
+
+    public static string SizeArg(int? size) =>
+        size is { } sizeValue ? $", size: {sizeValue.ToString(CultureInfo.InvariantCulture)}" : string.Empty;
+
+    public static string InParameter(string commandExpression, string nameExpression, string valueExpression, ValueBindingInfo binding)
+    {
+        var method = binding.Converter is { } converter
+            ? AddInParameterConverter(converter.TypeFullName, converter.DbTypeFullName, converter.ClrTypeFullName)
+            : "AddInParameter";
+        var value = binding.EnumUnderlyingFullName is { } underlying
+            ? EnumCastValue(underlying, binding.IsNullable, valueExpression)
+            : valueExpression;
+        return binding.Provider is { } provider
+            ? $"(({provider.ParameterTypeFullName}){ExecuteHelper}.{method}({commandExpression}, {nameExpression}, {value}{SizeArg(binding.Size)})).{provider.PropertyName} = {provider.ValueExpression}"
+            : $"{ExecuteHelper}.{method}({commandExpression}, {nameExpression}, {value}{DbTypeSizeArgs(binding.DbTypeExpression, binding.Size)})";
+    }
+
+    public static string ConvertedValue(string valueExpression, ValueBindingInfo binding)
+    {
+        if (binding.Converter is { } converter)
+        {
+            return binding.IsNullable
+                ? $"({valueExpression}.HasValue ? (object?){converter.TypeFullName}.ToDb({valueExpression}.Value) : null)"
+                : $"{converter.TypeFullName}.ToDb({valueExpression})";
+        }
+        return binding.EnumUnderlyingFullName is { } underlying
+            ? EnumCastValue(underlying, binding.IsNullable, valueExpression)
+            : valueExpression;
     }
 
     public static string StringLiteral(string value)

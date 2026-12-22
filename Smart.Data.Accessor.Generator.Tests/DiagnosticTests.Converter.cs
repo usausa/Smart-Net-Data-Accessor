@@ -1,7 +1,7 @@
 namespace Smart.Data.Accessor.Generator.Tests;
 
 // Verifies the reader-side [TypeHandler<>] converter validation (SDA0304–SDA0306, SDA0309 and SDA0311) wired through
-// ConverterResolver. Each accessor is a [Query] (backed by a SQL file) so column mapping — and
+// ValueBindingResolver. Each accessor is a [Query] (backed by a SQL file) so column mapping — and
 // thus converter resolution — runs.
 public partial class DiagnosticTests
 {

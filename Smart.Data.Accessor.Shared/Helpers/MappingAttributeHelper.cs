@@ -1,7 +1,5 @@
 namespace Smart.Data.Accessor.Shared.Helpers;
 
-using System.Collections.Immutable;
-
 using Microsoft.CodeAnalysis;
 
 // アクセサとクエリビルダーで共通する型マッピング属性とプロファイルを解決する。
@@ -9,7 +7,6 @@ using Microsoft.CodeAnalysis;
 internal static class MappingAttributeHelper
 {
     private const string TypeMapAttributeName = "Smart.Data.Accessor.Attributes.TypeMapAttribute";
-    private const string DbTypeAttributeName = "Smart.Data.Accessor.Attributes.DbTypeAttribute";
     private const string ExecuteConfigAttributeName = "Smart.Data.Accessor.Attributes.ExecuteConfigAttribute";
 
     public static INamedTypeSymbol? ResolveProfile(INamedTypeSymbol container)
@@ -94,43 +91,10 @@ internal static class MappingAttributeHelper
         }
     }
 
-    public static AttributeData? FindUndefinedDbType(ImmutableArray<AttributeData> attributes)
-    {
-        foreach (var attribute in attributes)
-        {
-            if ((attribute.AttributeClass?.ToDisplayString() == DbTypeAttributeName) &&
-                (attribute.ConstructorArguments.Length > 0) &&
-                !EnumValueHelper.IsDefined(attribute.ConstructorArguments[0]))
-            {
-                return attribute;
-            }
-        }
-        return null;
-    }
-
     public static bool TryGetTypeMap(ITypeSymbol type, Dictionary<string, TypeMapInfo> lookup, out TypeMapInfo info)
     {
         var key = ConverterScopeHelper.UnwrapNullable(type).ToDisplayString(SymbolDisplayFormat.FullyQualifiedFormat);
         return lookup.TryGetValue(key, out info);
-    }
-
-    public static string? ResolvePropertyDbType(IPropertySymbol property) => ResolveDbType(property.GetAttributes());
-
-    public static string? ResolveParameterDbType(IParameterSymbol parameter) => ResolveDbType(parameter.GetAttributes());
-
-    private static string? ResolveDbType(ImmutableArray<AttributeData> attributes)
-    {
-        foreach (var attribute in attributes)
-        {
-            if ((attribute.AttributeClass?.ToDisplayString() == DbTypeAttributeName) &&
-                (attribute.ConstructorArguments.Length > 0) &&
-                (attribute.ConstructorArguments[0].Value is int dbTypeValue) &&
-                EnumValueHelper.IsDefined(attribute.ConstructorArguments[0]))
-            {
-                return $"(global::System.Data.DbType){dbTypeValue}";
-            }
-        }
-        return null;
     }
 }
 

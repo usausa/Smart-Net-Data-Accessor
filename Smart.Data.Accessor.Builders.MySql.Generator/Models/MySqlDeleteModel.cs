@@ -9,6 +9,5 @@ using SourceGenerateHelper;
 internal sealed record MySqlDeleteModel(
     string MethodName,
     string TableName,
-    EquatableArray<ParameterBinding> ValueParams,
-    EquatableArray<ColumnBinding> Columns)
+    EquatableArray<ParameterBinding> ValueParams)
     : MySqlMethodModel(MethodName, TableName, ValueParams);

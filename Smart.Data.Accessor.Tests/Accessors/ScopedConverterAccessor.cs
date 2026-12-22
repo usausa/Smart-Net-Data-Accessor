@@ -20,6 +20,9 @@ internal sealed partial class ClassScopeConverterAccessor
 
     [ExecuteScalar]
     public partial DateTime MaxCreatedAt(DbConnection con);
+
+    [Execute]
+    public partial int DeleteIn(DbConnection con, List<DateTime> values);
 }
 
 // Method-scope [TypeHandler<>]: the converter applies only to this method's mapping.
@@ -50,6 +53,14 @@ internal sealed partial class ProfileScopeConverterAccessor
 [DataAccessor]
 [TypeMap(typeof(string), DbType.AnsiString)]
 internal sealed partial class TypeMapScopeAccessor
+{
+    [Execute]
+    public partial int Insert(DbConnection con, string name);
+}
+
+[DataAccessor]
+[TypeMap(typeof(string), DbType.AnsiString, Size = 50)]
+internal sealed partial class TypeMapSizeAccessor
 {
     [Execute]
     public partial int Insert(DbConnection con, string name);

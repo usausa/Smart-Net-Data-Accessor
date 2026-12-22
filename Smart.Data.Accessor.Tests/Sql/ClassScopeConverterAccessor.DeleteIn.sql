@@ -1,0 +1,1 @@
+DELETE FROM Logs WHERE CreatedAt IN /*@ values */(1)

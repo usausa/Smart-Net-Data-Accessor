@@ -9,6 +9,5 @@ using SourceGenerateHelper;
 internal sealed record DeleteModel(
     string MethodName,
     string TableName,
-    EquatableArray<ParameterBinding> ValueParams,
-    EquatableArray<ColumnBinding> Columns)
+    EquatableArray<ParameterBinding> ValueParams)
     : StandardMethodModel(MethodName, TableName, ValueParams);

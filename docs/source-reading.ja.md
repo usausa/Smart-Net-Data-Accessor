@@ -24,15 +24,15 @@ Smart.Data.AccessorのSource Generatorは、アクセサの宣言とSQLから、
 | --- | --- | --- |
 | [概念編: 処理フローと生成コード](#concepts) | 主経路全体とDynamicAccessorの生成物 | 入力・中間情報・生成コードの対応 |
 | [1. 入口・増分パイプライン・登録コード](#pipeline) | DataAccessorGenerator、RegistrationModelBuilder | Initializeのデータ依存、コールバック、診断とAddSource、DI登録 |
-| [2. C#宣言から生成計画を作る](#model) | AccessorModelBuilder、ConverterResolver | 長いBuildAccessorModelを段階に分け、属性・引数・戻り値・列情報を追う |
+| [2. C#宣言から生成計画を作る](#model) | AccessorModelBuilder、ValueBindingResolver | 長いBuildAccessorModelを段階に分け、属性・引数・戻り値・列情報を追う |
 | [3. SQLの解決・解析・SQL構築コード](#sql) | CompleteModel、SqlTokenizer、NodeBuilder、NodeEmitter | SQLファイルの選択、カーソルとノード、静的／動的SQL、参照の補完検証 |
 | [4. アクセサ実装と行マッピングの出力](#emission) | AccessorSourceBuilder | EmitMethodの組み立て、接続の寿命、実行API、OUT値、列名照合とハッシュ最適化 |
 | [5. 標準QueryBuilderと共有部品](#builders) | Builders配下、Shared/Builders配下 | 別Generatorとの結合契約、操作別Model、SQLヘルパーの生成 |
 | [6. データ構造・補助メソッド・診断](#reference) | Models配下、Helpers配下、Diagnostics | 各情報を作る場所と使う場所、等価性、名前と型の解決、テストとの対応 |
 | [7. 通し例をローカル変数から実行結果まで追う](#walkthrough) | 主経路の各メソッドとDynamicAccessorの生成物 | 一つの入力の状態遷移、二つの実行時入力、条件を一つ変えたときの生成差分 |
-| [付録: メソッドと直接呼び出しの索引](#method-index) | Generator本体とリンクされるSharedソース全体 | 219件の明示宣言の定義位置、直接の呼び出し元・先、対応する解説章 |
+| [付録: メソッドと直接呼び出しの索引](#method-index) | Generator本体とリンクされるSharedソース全体 | 229件の明示宣言の定義位置、直接の呼び出し元・先、対応する解説章 |
 
-最初は概念編の通し例を読み、詳細編1 → 2 → 3 → 4で生成の主経路を追う。続いて5で標準Builder、6でデータと補助処理を補い、7で各段階を一つの具体例につなぐ。末尾の索引はソースリーディング中の逆引きに使い、各行の「解説」から該当節へ直接戻れる。索引はGenerator内161件とShared内58件の明示的なメソッド・コンストラクタ・変換演算子・ローカル関数を対象とする。
+最初は概念編の通し例を読み、詳細編1 → 2 → 3 → 4で生成の主経路を追う。続いて5で標準Builder、6でデータと補助処理を補い、7で各段階を一つの具体例につなぐ。末尾の索引はソースリーディング中の逆引きに使い、各行の「解説」から該当節へ直接戻れる。索引はGenerator内166件とShared内63件の明示的なメソッド・コンストラクタ・変換演算子・ローカル関数を対象とする。
 
 呼び出し関係には、Generatorが直接呼ぶ処理、Roslynへ登録して後で呼ばれる処理、文字列として生成コードに書き込む実行時の処理、の三種類がある。詳細編ではこれらを区別する。たとえばEmitMethodを読むときは、Generator内のEmitInvocationへの呼び出しと、生成されるExecuteReaderへの呼び出しを別々に追う。
 
@@ -54,7 +54,7 @@ Smart.Data.AccessorのSource Generatorは、アクセサの宣言とSQLから、
 
 出力も一種類ではない。アクセサのメソッド本体と行マッパー、標準BuilderのSQL準備ヘルパー、レジストリ初期化子、明示的なDI登録メソッドは、入力と出力単位が異なる。ファイルが違っていても同じpartial classで結合するものと、実行時に登録先のAPIで結合するものがある。[詳細編1](#pipeline)と[詳細編5](#builders)でその境界を追う。
 
-本書のソース位置はSmart-Net-Data-Accessorのコミット`7aa22c6`を基準とする。後の変更で行番号がずれた場合は、併記したメソッド名で探す。
+本書のソース位置は、Smart-Net-Data-Accessorの3.4.0（コミット`12a06d5`）に値の束縛の共通化（`ValueBindingResolver`）と、Builderの値引数と列の組（`ParameterPairing`）を加えたソースを基準とする。後の変更で行番号がずれた場合は、併記したメソッド名で探す。
 
 ## 概念編の目次
 
@@ -275,7 +275,7 @@ QueryColumns
 | `[TypeHandler]` | プロパティ・引数・`[return:]` → メソッド → クラス → プロファイル | 変換器の型、DB側の型、CLR側の型 |
 | `[TypeMap]` | クラス → プロファイル | パラメータに適用する既定のDbType・サイズ |
 
-変換器は [ConverterResolver.cs](../Smart.Data.Accessor.Generator/ConverterResolver.cs) で解決する。たとえば `IValueConverter<long, DateTimeOffset>` を実装する変換器を選んだ場合、読む側では「`GetInt64`して`FromDb`」、書く側では「`ToDb`してDBへ渡す」というコードへ変換できる。メンバーに直接付けた変換器は明示指定として型の整合性を検証し、外側のスコープでは対象CLR型に合うものを探す。
+値を渡すときの`[DbType]`、`[AnsiString]`、`[SqlSize]`、`[TypeHandler]`、`[TypeMap]`は、[ValueBindingResolver.cs](../Smart.Data.Accessor.Shared/Helpers/ValueBindingResolver.cs) が一つの優先順位で解決し、DbTypeの式・サイズ・enumの基底型・プロバイダ専用型・変換器を [ValueBindingInfo](../Smart.Data.Accessor.Shared/Helpers/ValueBindingInfo.cs) にまとめる。引数、POCOのプロパティ、SQLが参照する`引数.プロパティ`、標準Builderの列と値引数が同じ規則を使う。列や戻り値を読む側の変換器も同じクラスで探す。たとえば `IValueConverter<long, DateTimeOffset>` を実装する変換器を選んだ場合、読む側では「`GetInt64`して`FromDb`」、書く側では「`ToDb`してDBへ渡す」というコードへ変換できる。メンバーに直接付けた変換器は明示指定として型の整合性を検証し、外側のスコープでは対象CLR型に合うものを探す。
 
 <a id="step-4"></a>
 
@@ -379,7 +379,7 @@ ExecuteHelper.AddInParameter(__cmd, "@p0", id);
 
 前者はSQLの文字列、後者は`DbCommand.Parameters`への設定である。引数の値をSQLへ文字列として埋め込まず、DBへ渡す値として分離する。パラメータ名はC#引数名そのものではなく、マーカーごとに割り当てられる。同じ引数を複数回書いた場合も、それぞれが別の出現として処理される。
 
-引数にDbType、サイズ、方向、変換器などの情報があれば、`BuildSqlEmitCode`がModelから取り出してEmitterへ渡す。Emitterがシンボルを読みに戻る必要はない。単純な引数のenumキャストや変換器はここで反映されるが、`entity.Property`のような式について、葉の型や属性をすべて再解析する仕組みではない。
+引数にDbType、サイズ、方向、変換器などの情報があれば、`BuildSqlEmitCode`がModelから取り出してEmitterへ渡す。Emitterがシンボルを読みに戻る必要はない。オブジェクト引数の直下のプロパティを指す`entity.Property`は、シンボルを読める段で解決した結果を`ParameterModel.MemberBindings`に持たせておき、Emitterは引数と同じようにenumキャストや変換器を反映する。2段以上の経路や式は、葉の型や属性を解析せず値をそのまま渡す。
 
 #### 6.2 条件付きSQLはC#の条件付き処理になる
 
@@ -430,6 +430,8 @@ ExecuteHelper.AddInParameters(__sb, __cmd, "@p0", ids);
 ```
 
 実行時に3要素が渡れば`(@p0_0,@p0_1,@p0_2)`と3個のDBパラメータを作る。空またはnullなら`(NULL)`を出す。件数が実行時に決まるため、このループだけはランタイムの共通ヘルパーが担当する。
+
+要素の型にDbTypeやサイズの指定があれば、`AddInParameters`の引数に加える。enumのキャスト、プロバイダ専用型、変換器が要る要素では、要素ごとにパラメータを足すラムダ`static (__c, __n, __v) => ...`を渡す。
 
 一方、`/*# sort */Id`は`__sb.Append(sort)`になる。こちらはSQLの識別子や句を組み立てるための生の挿入であり、DBパラメータのエスケープや引用は行わない。`/*@ ... */`と同じ値渡しだと考えず、許可した列名や方向などを選んで渡す用途として読む。
 
@@ -921,7 +923,7 @@ Result<AccessorModel>の集合
 
 ### 4. アクセサのAddSource境界
 
-[EmitAccessor](../Smart.Data.Accessor.Generator/DataAccessorGenerator.cs#L140)は、完成したModelと出力オプションを [AccessorSourceBuilder.Emit](../Smart.Data.Accessor.Generator/AccessorSourceBuilder.cs#L104)へ渡し、返った文字列をUTF-8の`SourceText`にして`AddSource`する。
+[EmitAccessor](../Smart.Data.Accessor.Generator/DataAccessorGenerator.cs#L140)は、完成したModelと出力オプションを [AccessorSourceBuilder.Emit](../Smart.Data.Accessor.Generator/AccessorSourceBuilder.cs#L70)へ渡し、返った文字列をUTF-8の`SourceText`にして`AddSource`する。
 
 ```text
 AccessorModel
@@ -1055,7 +1057,7 @@ EmitRegistrations
 
 ### 1. BuildClassResultの入口と返却
 
-[BuildClassResult](../Smart.Data.Accessor.Generator/AccessorModelBuilder.cs#L60)は`GeneratorAttributeSyntaxContext`から、`TargetNode`を構文、`TargetSymbol`を型の意味情報として取り出す。
+[BuildClassResult](../Smart.Data.Accessor.Generator/AccessorModelBuilder.cs#L56)は`GeneratorAttributeSyntaxContext`から、`TargetNode`を構文、`TargetSymbol`を型の意味情報として取り出す。
 
 ```text
 BuildClassResult(context)
@@ -1074,7 +1076,7 @@ BuildClassResult(context)
 
 ### 2. BuildAccessorModelを七つの区間で読む
 
-[BuildAccessorModel](../Smart.Data.Accessor.Generator/AccessorModelBuilder.cs#L323)は大きな一つのメソッドだが、扱う情報は次の順で変わる。以下の区間名は本書の見出しであり、実装上のメソッド名ではない。
+[BuildAccessorModel](../Smart.Data.Accessor.Generator/AccessorModelBuilder.cs#L321)は大きな一つのメソッドだが、扱う情報は次の順で変わる。以下の区間名は本書の見出しであり、実装上のメソッド名ではない。
 
 **呼び出し元:** BuildClassResult。**入力:** 診断リスト、クラスのINamedTypeSymbol、現在のCompilation。**戻り値の宣言型:** AccessorModel?。**追加の出力:** 渡されたリストへ追加するDiagnosticInfo。ファイル方式のSQL本文はまだ入力にないため、そのメソッドのSQL構築コードは後段へ残す。インラインSQLだけはこの段階で解析する。
 
@@ -1082,13 +1084,13 @@ BuildClassResult(context)
 
 | 区間・主なソース行 | 集める情報 | この区間を抜けると決まること |
 | --- | --- | --- |
-| [344行付近](../Smart.Data.Accessor.Generator/AccessorModelBuilder.cs#L323): クラス共通設定 | assembly/class属性、プロファイル、TypeMap | 各メソッドが引き継ぐ既定値 |
-| [377行付近](../Smart.Data.Accessor.Generator/AccessorModelBuilder.cs#L351): メソッド選別と属性分類 | partial状態、実行属性、SQLソース属性 | 対象メソッド、実行種別、ソース選択 |
-| [622行付近](../Smart.Data.Accessor.Generator/AccessorModelBuilder.cs#L571): 引数と命名 | 引数型、属性、メンバー候補 | ParameterModel、実際に用いる命名規則 |
-| [872行付近](../Smart.Data.Accessor.Generator/AccessorModelBuilder.cs#L815): 接続・戻り値・列 | 接続引数、戻り値型、エンティティ | ConnectionPattern、ReturnShape、QueryColumns |
-| [997行付近](../Smart.Data.Accessor.Generator/AccessorModelBuilder.cs#L932): 出力・スカラー・SQL | 方向、SQL引数、変換器、インラインSQL | OutputBindings、SQLコード片、MethodModel |
-| [1250行付近](../Smart.Data.Accessor.Generator/AccessorModelBuilder.cs#L1162): 未処理宣言の回収 | handledに入らなかったpartial宣言 | FallbackSignatures |
-| [1265行付近](../Smart.Data.Accessor.Generator/AccessorModelBuilder.cs#L1177): クラス依存の確定 | Inject、Provider、設定の妥当性 | コンストラクタと登録に必要なAccessorModel |
+| [321行付近](../Smart.Data.Accessor.Generator/AccessorModelBuilder.cs#L321): クラス共通設定 | assembly/class属性、プロファイル、TypeMap | 各メソッドが引き継ぐ既定値 |
+| [351行付近](../Smart.Data.Accessor.Generator/AccessorModelBuilder.cs#L351): メソッド選別と属性分類 | partial状態、実行属性、SQLソース属性 | 対象メソッド、実行種別、ソース選択 |
+| [578行付近](../Smart.Data.Accessor.Generator/AccessorModelBuilder.cs#L578): 引数と命名 | 引数型、属性、メンバー候補 | ParameterModel、実際に用いる命名規則 |
+| [726行付近](../Smart.Data.Accessor.Generator/AccessorModelBuilder.cs#L726): 接続・戻り値・列 | 接続引数、戻り値型、エンティティ | ConnectionPattern、ReturnShape、QueryColumns |
+| [864行付近](../Smart.Data.Accessor.Generator/AccessorModelBuilder.cs#L864): 出力・スカラー・SQL | 方向、SQL引数、変換器、インラインSQL | OutputBindings、SQLコード片、MethodModel |
+| [1096行付近](../Smart.Data.Accessor.Generator/AccessorModelBuilder.cs#L1096): 未処理宣言の回収 | handledに入らなかったpartial宣言 | FallbackSignatures |
+| [1111行付近](../Smart.Data.Accessor.Generator/AccessorModelBuilder.cs#L1111): クラス依存の確定 | Inject、Provider、設定の妥当性 | コンストラクタと登録に必要なAccessorModel |
 
 概念上の呼び出し木は次のようになる。`BuildAccessorModel`自身に書かれている属性ループも区間として表している。
 
@@ -1096,17 +1098,19 @@ BuildClassResult(context)
 BuildAccessorModel
     ├─ ResolveBindMarker / ReportInvalidNamingValue
     ├─ MappingAttributeHelper.ResolveProfile / BuildTypeMapLookup
+    ├─ CollectInjectNames
     ├─ 各メソッド
     │    ├─ HasDataMethodAttribute / IsQueryBuilderAttribute
     │    ├─ 各引数のParameterModel構築
-    │    │    ├─ TryGetProviderDbTypeMapping / InferDbTypeExpression
-    │    │    ├─ ConverterResolver.Resolve
+    │    │    ├─ ValueBindingResolver.ResolveWithElement → ValueBindingDiagnostics.Report
     │    │    ├─ IsPocoParameter → BuildPocoProperties
-    │    │    └─ CollectMemberNames → AddMemberNames
+    │    │    ├─ CollectMemberNames → AddMemberNames
+    │    │    └─ CollectImplicitNames / BuildMemberBindings（2way SQLのPOCO引数）
     │    ├─ ClassifyReturn → IsDisallowedReturnType / IsReaderType / IsListLike
     │    ├─ IsValidExecuteReturn
-    │    ├─ BuildColumnInfos → ClassifyColumnType / ConverterResolver.Resolve
+    │    ├─ BuildColumnInfos → ClassifyColumnType / ValueBindingDiagnostics.ResolveConverter
     │    ├─ PocoOutputBindings
+    │    ├─ ValueBindingDiagnostics.ResolveConverter（スカラー戻り値）
     │    ├─ CreateSqlOffsetLocationFactory → BuildSqlEmitCode（inlineのみ）
     │    └─ GetImplementationSignature → MethodModel
     ├─ HasUserDeclaredFieldOrProperty / IsLikelyResolvableInjectType
@@ -1117,9 +1121,9 @@ BuildAccessorModel
 
 ### 3. クラス共通の既定値を先に作る
 
-[ResolveBindMarker](../Smart.Data.Accessor.Generator/AccessorModelBuilder.cs#L287)は対象属性からcharを返し、指定がなければnullを返す。既定`@`をすぐ返さないのは、外側スコープへフォールバックする余地を残すためである。メソッド側で`method ?? class ?? assembly ?? '@'`を完成させる。
+[ResolveBindMarker](../Smart.Data.Accessor.Generator/AccessorModelBuilder.cs#L285)は対象属性からcharを返し、指定がなければnullを返す。既定`@`をすぐ返さないのは、外側スコープへフォールバックする余地を残すためである。メソッド側で`method ?? class ?? assembly ?? '@'`を完成させる。
 
-`NamingAttributeHelper.Resolve`も同様に未指定をnullで表す。[ReportInvalidNamingValue](../Smart.Data.Accessor.Generator/AccessorModelBuilder.cs#L301)は未定義値をSDA0005へ、[ReportUndefinedEnumValue](../Smart.Data.Accessor.Generator/AccessorModelBuilder.cs#L314)は他の対象enum値を共通診断へ変換する。値の採用と診断の作成を分離している。
+`NamingAttributeHelper.Resolve`も同様に未指定をnullで表す。[ReportInvalidNamingValue](../Smart.Data.Accessor.Generator/AccessorModelBuilder.cs#L299)は未定義値をSDA0005へ、[ReportUndefinedEnumValue](../Smart.Data.Accessor.Generator/AccessorModelBuilder.cs#L312)は他の対象enum値を共通診断へ変換する。値の採用と診断の作成を分離している。
 
 `MappingAttributeHelper.ResolveProfile`は`[ExecuteConfig(typeof(P))]`のPを取得し、`BuildTypeMapLookup`はclassを先、profileを後に収集する。同じCLR型は先勝ちなので、class指定がprofileより優先される。プロファイルの妥当性検査はメソッド解析後のクラス属性ループにもある。「参照先を見つける」と「その宣言が正しいか検査する」は別工程である。
 
@@ -1127,7 +1131,7 @@ BuildAccessorModel
 
 ### 4. メソッドを選び、二つの属性群に分類する
 
-[HasDataMethodAttribute](../Smart.Data.Accessor.Generator/AccessorModelBuilder.cs#L2360)は、対象属性が付いているかを判定する補助である。通常のヘルパーメソッドは無視する一方、データアクセス属性付きの非partialメソッドには診断を出す。すでにユーザーのpartial実装があれば、その実装に重ねて生成しない。
+[HasDataMethodAttribute](../Smart.Data.Accessor.Generator/AccessorModelBuilder.cs#L2333)は、対象属性が付いているかを判定する補助である。通常のヘルパーメソッドは無視する一方、データアクセス属性付きの非partialメソッドには診断を出す。すでにユーザーのpartial実装があれば、その実装に重ねて生成しない。
 
 属性ループでは次を別々の変数に蓄える。
 
@@ -1140,7 +1144,7 @@ BuildAccessorModel
 
 `QueryAttribute`と`QueryFirstAttribute`は両方`MethodType.Query`になる。単一行かリストかという最終的な形は、さらに戻り値の型から決まる。
 
-[IsQueryBuilderAttribute](../Smart.Data.Accessor.Generator/AccessorModelBuilder.cs#L2398)は属性クラスの基底型をたどる。標準のInsert等だけを名前列挙するのではなく、QueryBuilderAttribute派生であれば、規約名`{Method}__QueryBuilder`を記録する。別Generatorが出すヘルパーの本体をこの段階で探す必要はない。
+[IsQueryBuilderAttribute](../Smart.Data.Accessor.Generator/AccessorModelBuilder.cs#L2371)は属性クラスの基底型をたどる。標準のInsert等だけを名前列挙するのではなく、QueryBuilderAttribute派生であれば、規約名`{Method}__QueryBuilder`を記録する。別Generatorが出すヘルパーの本体をこの段階で探す必要はない。
 
 実行種別がない、複数ある、SQLソースが競合する、`ReaderBehavior`をExecuteReader以外へ付ける、といった場合は早期にそのメソッドの処理を抜ける。診断を追加しても処理を継続するケースもあるので、`diagnostics.Add`だけでなく直後の`continue`の有無を見る。
 
@@ -1156,22 +1160,33 @@ DirectSqlでは、接続・トランザクション・CancellationTokenを除い
 
 #### 5.1 DbType・方向・変換器の決まり方
 
-1. `[DbType]`、`[DbType<TEnum>]`、`[AnsiString]`、`[SqlSize]`、`[Direction]`を読む。
-2. Output/InputOutputでDbType未指定なら、CLR型から [InferDbTypeExpression](../Smart.Data.Accessor.Generator/AccessorModelBuilder.cs#L2188)で推論する。
-3. RoslynのRefKindをモデル用enumへ移し、enumの基底型とnullableかどうかを記録する。
-4. 接続等の構造引数を除き、`ConverterResolver.Resolve`でTypeHandlerを探す。
-5. DbType・プロバイダ型・変換器が未確定なら、class/profileのTypeMapを既定値として使う。
-6. Procedure/DirectSqlの対象POCOを展開し、SQL参照検査用のメンバー名を取得する。
+1. `[Direction]`を読み、RoslynのRefKindをモデル用enumへ移す。
+2. 接続等の構造引数を除き、[ValueBindingResolver.ResolveWithElement](../Smart.Data.Accessor.Shared/Helpers/ValueBindingResolver.cs#L140)で値の束縛`Binding`と、コレクションなら要素の束縛`ElementBinding`を作る。見つかった問題は [ValueBindingDiagnostics.Report](../Smart.Data.Accessor.Generator/ValueBindingDiagnostics.cs#L13)が診断にする。
+3. Procedure/DirectSqlの対象POCOを展開し、SQL参照検査用のメンバー名を取得する。2way SQLのPOCO引数では、暗黙の参照の候補とプロパティごとの束縛も作る（[§5.2](#model-section-5-2)）。
 
-順序にも意味がある。たとえば通常引数のOUT型推論は変換器解決より前にあり、POCOプロパティのOUT推論は変換器解決後にDB側の型から行われる。同じ属性を使っていても、両経路が一つの共通関数になっているわけではない。
+[ValueBindingResolver.Resolve](../Smart.Data.Accessor.Shared/Helpers/ValueBindingResolver.cs#L17)は、一つの値について次の順で決める。
 
-[TryGetProviderDbTypeMapping](../Smart.Data.Accessor.Generator/AccessorModelBuilder.cs#L1496)は、プロバイダenumの型名を「DbParameter派生型・設定プロパティ名」へ変換する対応表である。SqlDbType、2種類のMySQLプロバイダ、Npgsql、Oracleなどを扱う。`System.Data.DbType`なら専用キャストを不要にする`routeAsBclDbType`を返す。
+| 順 | 読むもの | 決まること |
+| --- | --- | --- |
+| 1 | `[DbType]`、`[DbType<TEnum>]`、`[AnsiString]`、`[SqlSize]` | DbTypeの式、プロバイダ専用型、サイズ。`[AnsiString]`はほかにDbTypeの指定がないときだけ効く |
+| 2 | メンバーの`[TypeHandler]`、なければmethod → class → profile | 変換器（[§8](#model-section-8)） |
+| 3 | class/profileの`[TypeMap]` | DbType・プロバイダ専用型・変換器のどれもないときの既定のDbType。サイズは`[SqlSize]`がなければTypeMapの値 |
+| 4 | Output/InputOutputの値 | DbTypeもプロバイダ専用型もなければ、変換器のTDb、なければ値の型から [InferDbTypeExpression](../Smart.Data.Accessor.Shared/Helpers/ValueBindingResolver.cs#L269)で推論する |
+| 5 | 値の型 | 変換器がなければenumの基底型。`Nullable<T>`かどうか |
+
+`[DbType]`と`[DbType<TEnum>]`の併用、未定義のDbType値、対応表にないTEnum、変換器の誤りは、診断ではなく問題のリストに積む。どの診断IDにするかは呼び出し側が決める（[§8](#model-section-8)）。
+
+引数、POCOのプロパティ（[§9](#model-section-9)）、`引数.プロパティ`の束縛（[§5.2](#model-section-5-2)）、標準Builderの列と値引数（[詳細編5 §4](#builders-section-4)）は、どれもこの`Resolve`を通る。経路ごとに違うのは、OUTとして推論するかと、問題をどの診断にするかである。
+
+[ResolveWithElement](../Smart.Data.Accessor.Shared/Helpers/ValueBindingResolver.cs#L140)は、入力の値がstringと`byte[]`以外のコレクションなら、[GetElementType](../Smart.Data.Accessor.Shared/Helpers/ValueBindingResolver.cs#L201)で得た要素型も同じ属性で解決する。INリストは要素の束縛を使う（[詳細編3 §6.2](#sql-section-6-2)）。明示した変換器のTClrの不一致は、値と要素のどちらにも合わないときだけ報告する。
+
+[TryGetProviderDbType](../Smart.Data.Accessor.Shared/Helpers/ValueBindingResolver.cs#L232)は、プロバイダenumの型名を「DbParameter派生型・設定プロパティ名」へ変換する対応表である。SqlDbType、2種類のMySQLプロバイダ、Npgsql、Oracleを扱う。`System.Data.DbType`なら通常のDbTypeの式として扱う。
 
 ```text
 [DbType<NpgsqlDbType>(...)]
-    → ProviderParameterTypeFullName = global::Npgsql.NpgsqlParameter
-    → ProviderPropertyName = NpgsqlDbType
-    → ProviderValueExpression = enum値のC#式
+    → Binding.Provider.ParameterTypeFullName = global::Npgsql.NpgsqlParameter
+    → Binding.Provider.PropertyName = NpgsqlDbType
+    → Binding.Provider.ValueExpression = enum値のC#式
     → 出力時に ((NpgsqlParameter)parameter).NpgsqlDbType = ...
 ```
 
@@ -1179,9 +1194,15 @@ DirectSqlでは、接続・トランザクション・CancellationTokenを除い
 
 #### 5.2 SQL参照の候補を値として保持する
 
-[CollectMemberNames](../Smart.Data.Accessor.Generator/AccessorModelBuilder.cs#L1332)は型・基底型・インターフェース、型パラメータなら制約型を調べ、[AddMemberNames](../Smart.Data.Accessor.Generator/AccessorModelBuilder.cs#L1350)でアクセサから参照可能なフィールド・プロパティ・イベント名を集める。メソッド呼び出しは後段の参照補完へ回す。
+[CollectMemberNames](../Smart.Data.Accessor.Generator/AccessorModelBuilder.cs#L1266)は型・基底型・インターフェース、型パラメータなら制約型を調べ、[AddMemberNames](../Smart.Data.Accessor.Generator/AccessorModelBuilder.cs#L1284)でアクセサから参照可能なフィールド・プロパティ・イベント名を集める。メソッド呼び出しは後段の参照補完へ回す。
 
 ここで保存するのはメンバーのシンボルでなく名前の集合である。`/*@ args.Id */`の最初のメンバーを、SQL段階がCompilationなしで確認するための事前情報になる。式全体の型付けや多段のメンバーアクセスをすべて確定するものではない。
+
+2way SQLのPOCO引数では、さらに二つを値として残す。
+
+[CollectImplicitNames](../Smart.Data.Accessor.Generator/AccessorModelBuilder.cs#L1311)は、引数名を省いた`/*@ Name */`の候補になるプロパティ名を集める。アクセサから読めないもの、[CollectInjectNames](../Smart.Data.Accessor.Generator/AccessorModelBuilder.cs#L1296)が集めたInject名、メソッドの位置で同名のフィールド・プロパティ・ローカル変数・引数などが見えるものは除く。名前がメソッドや型とだけ重なるものは`/*@ Name.Member */`の根にも使える。同名の型があれば [EnumerateStaticMemberPaths](../Smart.Data.Accessor.Generator/AccessorModelBuilder.cs#L1363)で`型名.静的メンバー`の経路を集め、`/*@ Name.Member */`がその静的メンバーを指すときは候補にしない。
+
+[BuildMemberBindings](../Smart.Data.Accessor.Generator/AccessorModelBuilder.cs#L2295)は、アクセサから読めるプロパティごとに`ResolveWithElement`を呼び、束縛か問題があるものだけを`MemberBindings`へ残す。問題はこの時点で診断にしてプロパティごとに持たせ、SQLがそのプロパティを参照したときだけ報告する（[詳細編3 §7](#sql-section-7)）。
 
 <a id="model-section-6"></a>
 
@@ -1189,7 +1210,7 @@ DirectSqlでは、接続・トランザクション・CancellationTokenを除い
 
 接続方式はtransaction引数を先に調べ、なければconnection、どちらもなければprovider方式を選ぶ。`ConnectionPattern.None`のNoneは「接続不要」ではなく「接続に使う引数がない」を意味する。
 
-[ClassifyReturn](../Smart.Data.Accessor.Generator/AccessorModelBuilder.cs#L1544)は型を制御フローの分類へ変える。
+[ClassifyReturn](../Smart.Data.Accessor.Generator/AccessorModelBuilder.cs#L1591)は型を制御フローの分類へ変える。
 
 | 入力型の群 | ReturnShape | 保存する型 |
 | --- | --- | --- |
@@ -1202,17 +1223,17 @@ DirectSqlでは、接続・トランザクション・CancellationTokenを除い
 | ReaderとTask/ValueTaskで包んだReader | Reader / TaskReader / ValueTaskReader | reader型 |
 | その他のTとTask/ValueTaskのT | Scalar / TaskScalar / ValueTaskScalar | T、マッピング候補の型情報 |
 
-[IsListLike](../Smart.Data.Accessor.Generator/AccessorModelBuilder.cs#L1708)は許可されたリスト型を識別する。[IsReaderType](../Smart.Data.Accessor.Generator/AccessorModelBuilder.cs#L1476)はDbDataReader継承、IDataReader自体とその実装を調べる。[IsDisallowedReturnType](../Smart.Data.Accessor.Generator/AccessorModelBuilder.cs#L1677)は配列、Memory系、ImmutableArray、HashSet、Tuple系、匿名型など、専用に除外する型を先に弾く。
+[IsListLike](../Smart.Data.Accessor.Generator/AccessorModelBuilder.cs#L1755)は許可されたリスト型を識別する。[IsReaderType](../Smart.Data.Accessor.Generator/AccessorModelBuilder.cs#L1571)はDbDataReader継承、IDataReader自体とその実装を調べる。[IsDisallowedReturnType](../Smart.Data.Accessor.Generator/AccessorModelBuilder.cs#L1724)は配列、Memory系、ImmutableArray、HashSet、Tuple系、匿名型など、専用に除外する型を先に弾く。
 
-分類できたことは、その属性で利用できることと同義ではない。[IsValidExecuteReturn](../Smart.Data.Accessor.Generator/AccessorModelBuilder.cs#L1434)はExecuteをint/voidとその非同期形へ制限する。Queryでは`BuildColumnInfos`で読める列が最低1つあるかをさらに調べる。ExecuteReaderにもreader形の検証がある。
+分類できたことは、その属性で利用できることと同義ではない。[IsValidExecuteReturn](../Smart.Data.Accessor.Generator/AccessorModelBuilder.cs#L1529)はExecuteをint/voidとその非同期形へ制限する。Queryでは`BuildColumnInfos`で読める列が最低1つあるかをさらに調べる。ExecuteReaderにもreader形の検証がある。
 
-[IsAsyncShape](../Smart.Data.Accessor.Generator/AccessorModelBuilder.cs#L2412) / [IsReaderShape](../Smart.Data.Accessor.Generator/AccessorModelBuilder.cs#L2417)は、方向や非同期APIに関わる検証で用いる集合判定である。SourceBuilder側にも同名の判定があるが、こちらは宣言の妥当性、向こうはコードの選択に使う。
+[IsAsyncShape](../Smart.Data.Accessor.Generator/AccessorModelBuilder.cs#L2385) / [IsReaderShape](../Smart.Data.Accessor.Generator/AccessorModelBuilder.cs#L2390)は、方向や非同期APIに関わる検証で用いる集合判定である。SourceBuilder側にも同名の判定があるが、こちらは宣言の妥当性、向こうはコードの選択に使う。
 
 <a id="model-section-7"></a>
 
 ### 7. エンティティからColumnInfoを作る
 
-[BuildColumnInfos](../Smart.Data.Accessor.Generator/AccessorModelBuilder.cs#L1733)には通常オブジェクトとrecord主コンストラクタの二経路がある。
+[BuildColumnInfos](../Smart.Data.Accessor.Generator/AccessorModelBuilder.cs#L1780)には通常オブジェクトとrecord主コンストラクタの二経路がある。
 
 共通の入口は`EntityPropertyHelper.GetInstanceProperties`。継承と名前の隠蔽を整理した後、利用目的に合わせて対象を絞る。Queryの通常プロパティはpublic・書き込み可能が基本で、Builderの列取得がpublic getterを求めるのとは用途が違う。
 
@@ -1232,11 +1253,11 @@ DirectSqlでは、接続・トランザクション・CancellationTokenを除い
     → ColumnInfo
 ```
 
-[IsWritable](../Smart.Data.Accessor.Generator/AccessorModelBuilder.cs#L1316)はpublic setterを許し、internalまたはprotected internalはアセンブリ間アクセスを確認する。[IsObsoleteError](../Smart.Data.Accessor.Generator/AccessorModelBuilder.cs#L1324)はObsoleteのError指定を見て、そのメンバーを生成コードから使わないようにする。
+[IsWritable](../Smart.Data.Accessor.Generator/AccessorModelBuilder.cs#L1250)はpublic setterを許し、internalまたはprotected internalはアセンブリ間アクセスを確認する。[IsObsoleteError](../Smart.Data.Accessor.Generator/AccessorModelBuilder.cs#L1258)はObsoleteのError指定を見て、そのメンバーを生成コードから使わないようにする。
 
-ローカル関数 [ResolveConverterBinding](../Smart.Data.Accessor.Generator/AccessorModelBuilder.cs#L1747)は選んだ変換器のDB型も`ClassifyColumnType`へ渡し、`ConverterReadBinding`へ縮約する。[CheckNonNullableDbNull](../Smart.Data.Accessor.Generator/AccessorModelBuilder.cs#L1761)は非nullable参照型がDB NULLでnullになり得ることをInfo診断にする。
+ローカル関数 [ResolveConverterBinding](../Smart.Data.Accessor.Generator/AccessorModelBuilder.cs#L1792)は [ValueBindingDiagnostics.ResolveConverter](../Smart.Data.Accessor.Generator/ValueBindingDiagnostics.cs#L35)で変換器を選び、そのDB型も`ClassifyColumnType`へ渡して`ConverterReadBinding`へ縮約する。[CheckNonNullableDbNull](../Smart.Data.Accessor.Generator/AccessorModelBuilder.cs#L1806)は非nullable参照型がDB NULLでnullになり得ることをInfo診断にする。
 
-[BuildUnmappedRequiredColumn](../Smart.Data.Accessor.Generator/AccessorModelBuilder.cs#L2085)は、DBから読まないがC#の構築上は設定が必要なメンバーを、`Ignored`かつ`RequiresInitOnlySet`として残す。ModelはDBの列対応だけでなく、合法な`new T`を出すための計画でもある。
+[BuildUnmappedRequiredColumn](../Smart.Data.Accessor.Generator/AccessorModelBuilder.cs#L2130)は、DBから読まないがC#の構築上は設定が必要なメンバーを、`Ignored`かつ`RequiresInitOnlySet`として残す。ModelはDBの列対応だけでなく、合法な`new T`を出すための計画でもある。
 
 <a id="model-section-7-2"></a>
 
@@ -1250,7 +1271,7 @@ DirectSqlでは、接続・トランザクション・CancellationTokenを除い
 
 #### 7.3 ClassifyColumnTypeが返す三つ組
 
-[ClassifyColumnType](../Smart.Data.Accessor.Generator/AccessorModelBuilder.cs#L2095)の戻り値は`(TypedReader, EnumCastFullName, EnumUnderlyingCast)`。単なるCLR型名の分類ではなく、**一列を読むC#式を組み立てる部品**である。
+[ClassifyColumnType](../Smart.Data.Accessor.Generator/AccessorModelBuilder.cs#L2140)の戻り値は`(TypedReader, EnumCastFullName, EnumUnderlyingCast)`。単なるCLR型名の分類ではなく、**一列を読むC#式を組み立てる部品**である。
 
 ```text
 long                  → (GetInt64, null, null)
@@ -1266,36 +1287,50 @@ UnsignedKind : uint   → (GetInt32, UnsignedKind, uint)
 
 ### 8. 変換器の探索と検証
 
-[ConverterResolver.Resolve](../Smart.Data.Accessor.Generator/ConverterResolver.cs#L21) → [EnumerateScopeOwners](../Smart.Data.Accessor.Generator/ConverterResolver.cs#L62) / [Validate](../Smart.Data.Accessor.Generator/ConverterResolver.cs#L72)。
+[ValueBindingResolver.ResolveConverter](../Smart.Data.Accessor.Shared/Helpers/ValueBindingResolver.cs#L174) → [Validate](../Smart.Data.Accessor.Shared/Helpers/ValueBindingResolver.cs#L206)。値を渡す側は`Resolve`の中から、列と戻り値を読む側は [ValueBindingDiagnostics.ResolveConverter](../Smart.Data.Accessor.Generator/ValueBindingDiagnostics.cs#L35)から呼ばれる。
 
-メンバーにTypeHandlerがある場合はその指定が優先される。複数なら診断を出して最初を採る。未解決・無効な明示指定を、外側の別変換器へ黙って置き換える探索ではない。
+メンバーにTypeHandlerがある場合はその指定が優先される。複数なら問題として記録して最初を採る。未解決・無効な明示指定を、外側の別変換器へ黙って置き換える探索ではない。
 
 明示指定がない場合は、method → accessor class → profileをたどり、そのスコープにある変換器のTClrが対象型に合うものを選ぶ。Nullable<T>はTへ戻して比較する。
 
-`Validate`の三段階は、IValueConverter<TDb,TClr>を実装するか、TClrが一致するか、FromDb/ToDbを直接呼べるpublic staticメソッドとして持つか、である。最終的には`ConverterResolution`を返す。この一時値は型シンボルを持つが、呼び出し側が完全修飾名へ変換してから、増分キャッシュのModelへ入れる。
+`Validate`の三段階は、IValueConverter<TDb,TClr>を実装するか、TClrが一致するか、FromDb/ToDbを直接呼べるpublic staticメソッドとして持つか、である。TClrの不一致を問題にするのは明示指定だけである。最終的には`ConverterResolution`を返す。この一時値は型シンボルを持つが、呼び出し側が完全修飾名へ変換してから、増分キャッシュのModelへ入れる。
 
-共有部品`ConverterScopeHelper`の具体的な役割は [参照表](#reference) に示す。Builderの`MappingResolver`は同じ探索部品を使うが、コアと同じ検証診断を重ねて報告しない。
+`ValueBindingResolver`は診断を作らず、見つけた問題を`ValueBindingProblem`のリストに積む。コアでは [ValueBindingDiagnostics.Report](../Smart.Data.Accessor.Generator/ValueBindingDiagnostics.cs#L13)が、Builderでは`MethodResolver.ToDiagnostic`が診断へ変える。
+
+| 問題 | コアの診断 | Builderの診断 |
+| --- | --- | --- |
+| UndefinedDbType（未定義のDbType値） | SDA0006 | SDA1004 |
+| DbTypeConflict（`[DbType]`と`[DbType<TEnum>]`の併用） | SDA0203 | SDA1009 |
+| ProviderDbTypeNotSupported（対応表にないTEnum） | SDA0209 | SDA1010 |
+| ConverterNotIValueConverter | SDA0304 | SDA1011 |
+| ConverterClrTypeMismatch | SDA0305 | SDA1012 |
+| ConverterMethodsMissing | SDA0306 | SDA1013 |
+| ConverterDuplicated | SDA0309 | SDA1014 |
+
+Builderの列は、DbTypeの問題（SDA1004、SDA1009、SDA1010）をどのメソッドでも報告し、変換器の問題（SDA1011〜SDA1014）はエンティティを引数に取って値を束縛するメソッドでだけ報告する。読む側の変換器の誤りはコアがSDA0304などで報告するので、Selectのメソッドで同じ問題を二重に報告しない。Builderの値引数の問題は捨て、同じ引数を解析するコアが報告する（[詳細編5 §4](#builders-section-4)）。
+
+共有部品`ConverterScopeHelper`の具体的な役割は [参照表](#reference) に示す。
 
 <a id="model-section-9"></a>
 
 ### 9. POCOパラメータと書き戻し情報
 
-[IsPocoParameter](../Smart.Data.Accessor.Generator/AccessorModelBuilder.cs#L2163)はユーザー定義class/structのうちpublic getterを持つものを候補にする。BCL型、enum、配列、接続系、System名前空間の型などを除外する。これは一般的なシリアライザーではなく、Procedure/DirectSqlの引数を展開するための限定的な判定である。
+[IsPocoParameter](../Smart.Data.Accessor.Generator/AccessorModelBuilder.cs#L2208)はユーザー定義class/structのうちpublic getterを持つものを候補にする。BCL型、enum、配列、接続系、System名前空間の型などを除外する。これは一般的なシリアライザーではなく、Procedure/DirectSqlの引数を展開するための限定的な判定である。
 
-[BuildPocoProperties](../Smart.Data.Accessor.Generator/AccessorModelBuilder.cs#L2225)は各プロパティを`PocoBindProperty`へ変える。
+[BuildPocoProperties](../Smart.Data.Accessor.Generator/AccessorModelBuilder.cs#L2233)は各プロパティを`PocoBindProperty`へ変える。
 
 ```text
 args.Total
     PropertyName = Total             C#側のアクセス名
     ParamName = total_count          Name属性または命名規則で決まるDB名
     Direction = Output
-    DbTypeExpression = DbType.Int32
+    Binding.DbTypeExpression = DbType.Int32
     HandleName = __op_args_Total     実行後も値を取り出せるDbParameter変数
 ```
 
-getter、Ignore、Obsolete(error)を考慮し、プロパティの型・方向・DbType・サイズ・変換器を記録する。OUT型は変換器があるならTDbから推論する。通常引数のParameterModelにあるプロバイダ専用型フィールドやTypeMap適用が、ここにすべて同じ形で存在するわけではない。
+getter、Ignore、Obsolete(error)を考慮し、プロパティの型・方向・DB名を記録する。DbType・サイズ・enum・プロバイダ専用型・変換器は、引数と同じ [ValueBindingResolver.Resolve](../Smart.Data.Accessor.Shared/Helpers/ValueBindingResolver.cs#L17)で`Binding`にまとめ、問題は`ValueBindingDiagnostics.Report`で診断にする。Input以外のプロパティは、DbTypeの指定がなければ変換器のTDb、なければプロパティの型から推論する。
 
-[PocoOutputBindings](../Smart.Data.Accessor.Generator/AccessorModelBuilder.cs#L2346)は非Inputプロパティだけを取り出し、`WritebackTarget = args.Total`、読み取り型、変換器を持つ`OutputBinding`へ変える。`ParameterName`・SQL内の名前・書き戻し先が別であることが、この補助メソッドの存在理由である。
+[PocoOutputBindings](../Smart.Data.Accessor.Generator/AccessorModelBuilder.cs#L2321)は非Inputプロパティだけを取り出し、`WritebackTarget = args.Total`、プロパティの型、`Binding.Converter`を持つ`OutputBinding`へ変える。`ParameterName`・SQL内の名前・書き戻し先が別であることが、この補助メソッドの存在理由である。
 
 方向の検証では、通常引数のOutputはout/ref、InputOutputはrefを求める。非同期Procedureでout/refを使うことも診断する。POCOプロパティへ書き戻す経路と、言語上のout/ref引数の経路を混同しない。
 
@@ -1303,7 +1338,7 @@ getter、Ignore、Obsolete(error)を考慮し、プロパティの型・方向�
 
 ### 10. インラインSQLをソース位置に結び付ける
 
-[CreateSqlOffsetLocationFactory](../Smart.Data.Accessor.Generator/AccessorModelBuilder.cs#L1884) → [TryBuildOffsetMap](../Smart.Data.Accessor.Generator/AccessorModelBuilder.cs#L1912) → 必要なら [TryBuildRawOffsetMap](../Smart.Data.Accessor.Generator/AccessorModelBuilder.cs#L2014)。
+[CreateSqlOffsetLocationFactory](../Smart.Data.Accessor.Generator/AccessorModelBuilder.cs#L1929) → [TryBuildOffsetMap](../Smart.Data.Accessor.Generator/AccessorModelBuilder.cs#L1957) → 必要なら [TryBuildRawOffsetMap](../Smart.Data.Accessor.Generator/AccessorModelBuilder.cs#L2059)。
 
 SQL解析器の位置は「デコード後SQL文字列の何文字目か」であり、C#ソース上の位置とは一致しない。
 
@@ -1324,11 +1359,11 @@ Location = token.SpanStart + map[offset]
 
 ### 11. メソッドとクラスを完成させる
 
-[GetImplementationSignature](../Smart.Data.Accessor.Generator/AccessorModelBuilder.cs#L1327)は元のMethodDeclarationSyntaxを取得し、共通ヘルパーで実装用シグネチャを保存する。出力段で型名・修飾・パラメータを一から再構成するより、宣言との整合を保ちやすい。
+[GetImplementationSignature](../Smart.Data.Accessor.Generator/AccessorModelBuilder.cs#L1261)は元のMethodDeclarationSyntaxを取得し、共通ヘルパーで実装用シグネチャを保存する。出力段で型名・修飾・パラメータを一から再構成するより、宣言との整合を保ちやすい。
 
 正常にMethodModelを作った宣言を`handled`へ記録する。最後に、データ属性があり、未実装のpartial定義で、handledに入っていないもののシグネチャをfallbackへ回す。Model構築中の早期continueが最終出力へどう伝わるかは、この二度目の走査で分かる。
 
-クラス依存の確定では、[HasUserDeclaredFieldOrProperty](../Smart.Data.Accessor.Generator/AccessorModelBuilder.cs#L1445)でInject名と既存メンバーの衝突を調べ、[IsLikelyResolvableInjectType](../Smart.Data.Accessor.Generator/AccessorModelBuilder.cs#L1461)で値型・未構築ジェネリック等を警告する。Provider名やprofileの属性も検証する。
+クラス依存の確定では、[HasUserDeclaredFieldOrProperty](../Smart.Data.Accessor.Generator/AccessorModelBuilder.cs#L1540)でInject名と既存メンバーの衝突を調べ、[IsLikelyResolvableInjectType](../Smart.Data.Accessor.Generator/AccessorModelBuilder.cs#L1556)で値型・未構築ジェネリック等を警告する。Provider名やprofileの属性も検証する。
 
 `RequiresConnectionFactory`は、収集したメソッドに`ConnectionPattern.None`が一つでもあるかで決まる。InjectのC#中での参照有無は構文から記録し、SQL中での参照有無は後の`CompleteModel`に任せる。最後に、これらの決定事項を`AccessorModel`へまとめる。
 
@@ -1362,16 +1397,21 @@ CompleteModel                                      ファイルSQLの入口
          │    ├─ AddBody / AddPragmaNode → Flush
          │    └─ TrimBodyEdges
          ├─ NodeBuilder.CheckBraceBalance → SkipLiteral
+         ├─ BindImplicitProperties → TryReadImplicitName → SkipWhiteSpace
          ├─ NodeEmitter.Emit
          │    ├─ パラメータ属性を引くコールバック
-         │    └─ EmitParamLine（ローカル関数）
+         │    ├─ メンバーの束縛を引くコールバック → FindMemberBinding
+         │    ├─ EmitParamLine（ローカル関数）
+         │    ├─ CodeExpressionHelper.InParameter / ConvertedValue
+         │    └─ InParameters
          └─ OutputBindings / Usings / PendingReferencesの収集
 
 BuildAccessorModel                                 インラインSQLの入口
     └─ BuildSqlEmitCode（同じ解析器）
 
 ResolveReferences                                  SQL解析後の別Select
-    └─ IsResolvable
+    ├─ IsResolvable
+    └─ CollectPragmaImports → EnumerateStaticMemberPaths
 ```
 
 <a id="sql-section-2"></a>
@@ -1380,11 +1420,11 @@ ResolveReferences                                  SQL解析後の別Select
 
 **呼び出し元:** Initializeに登録したSelectのラムダ。**入力:** 宣言由来のResult、SQL名と本文の集合、キャンセル。**戻り値:** 更新後のResult。元のModelを書き換えず、`keptMethods`と`fallbacks`を作り、recordのwith式で差し替える。SQLの内容が決まるのはこの経路であり、DBへの問い合わせはない。
 
-[CompleteModel](../Smart.Data.Accessor.Generator/AccessorModelBuilder.cs#L147)は`Result<AccessorModel>`と`ImmutableArray<(Path, Text)>`を受け、SQLに関する情報を加えた新しいResultを返す。入力にModelがなければ、そのまま診断を引き継ぐ。
+[CompleteModel](../Smart.Data.Accessor.Generator/AccessorModelBuilder.cs#L143)は`Result<AccessorModel>`と`ImmutableArray<(Path, Text)>`を受け、SQLに関する情報を加えた新しいResultを返す。入力にModelがなければ、そのまま診断を引き継ぐ。
 
-[BuildSqlMap](../Smart.Data.Accessor.Generator/AccessorModelBuilder.cs#L94)は本文の辞書と衝突キーの集合を別々に作る。最初の本文を保持しても、重複していた事実は消さない。キーの比較はOrdinalである。
+[BuildSqlMap](../Smart.Data.Accessor.Generator/AccessorModelBuilder.cs#L90)は本文の辞書と衝突キーの集合を別々に作る。最初の本文を保持しても、重複していた事実は消さない。キーの比較はOrdinalである。
 
-[MakeSqlKey](../Smart.Data.Accessor.Generator/AccessorModelBuilder.cs#L115)は`ClassName + "." + (SqlAlias ?? Name)`を返す。[ResolveSqlKey](../Smart.Data.Accessor.Generator/AccessorModelBuilder.cs#L118)は完全一致を優先し、なければ末尾Asyncを省いたキーを探す。衝突しているキーも「存在する」と扱い、別名へ逃げず衝突を診断する。
+[MakeSqlKey](../Smart.Data.Accessor.Generator/AccessorModelBuilder.cs#L111)は`ClassName + "." + (SqlAlias ?? Name)`を返す。[ResolveSqlKey](../Smart.Data.Accessor.Generator/AccessorModelBuilder.cs#L114)は完全一致を優先し、なければ末尾Asyncを省いたキーを探す。衝突しているキーも「存在する」と扱い、別名へ逃げず衝突を診断する。
 
 `ownedKeys` / `ownedByOther`は、同期・非同期メソッドがSQLを共有する場合に必要になる。
 
@@ -1411,9 +1451,9 @@ ResolveReferences                                  SQL解析後の別Select
 
 ### 3. BuildSqlEmitCodeは解析全体の調停役
 
-**呼び出し元:** CompleteModel、インラインSQLを扱うBuildAccessorModel。**入力:** SQL本文、引数Model、bindMarker、診断位置。**戻り値:** 動的コード・静的本文・静的パラメータコード・OUT情報・usingの五つ組。**追加の出力:** 引数で受けた診断と保留参照のリストへの追記。戻り値だけで成功可否や診断の全体を判断しない。
+**呼び出し元:** CompleteModel、インラインSQLを扱うBuildAccessorModel。**入力:** SQL本文、引数Model、bindMarker、診断位置。**戻り値:** 動的コード・静的本文・静的パラメータコード・OUT情報・usingの五つ組。**追加の出力:** 引数で受けた診断・保留参照・暗黙の束縛（`ImplicitBinding`）のリストへの追記。戻り値だけで成功可否や診断の全体を判断しない。
 
-[BuildSqlEmitCode](../Smart.Data.Accessor.Generator/AccessorModelBuilder.cs#L2424)の戻り値は、コード文字列・静的SQL文字列・静的パラメータコード・出力ハンドル・usingの組である。診断と保留参照は引数のリストへ追加する。
+[BuildSqlEmitCode](../Smart.Data.Accessor.Generator/AccessorModelBuilder.cs#L2397)の戻り値は、コード文字列・静的SQL文字列・静的パラメータコード・出力ハンドル・usingの組である。診断・保留参照・暗黙の束縛は引数のリストへ追加する。
 
 この関数を次の境界で区切って読む。
 
@@ -1422,7 +1462,7 @@ ResolveReferences                                  SQL解析後の別Select
 3. Tokenizer例外をSDA診断へ変える。
 4. 未知pragmaとC#ブロックの括弧を検証する。
 5. UsingNodeをファイルヘッダー用情報として収集する。
-6. 既知の引数名集合と属性参照コールバックを作り、NodeEmitterへ渡す。
+6. 既知の引数名集合を作り、[BindImplicitProperties](../Smart.Data.Accessor.Generator/AccessorModelBuilder.cs#L2622)で引数名を省いた`/*@ Name */`を補う。続けて属性参照・メンバー参照のコールバックを作り、NodeEmitterへ渡す。
 7. 未知のroot名、引数のメンバー参照をPendingReferenceへ回す。
 8. SQLから参照されない引数のInfo診断を作り、Emitterの結果をModel向けに変換する。
 
@@ -1524,7 +1564,7 @@ Comment("@ id")
 
 ### 6. NodeEmitter.Emitの三つの出力バッファ
 
-本体: [NodeEmitter.Emit](../Smart.Data.Accessor.Generator/Sql/NodeEmitter.cs#L102)。引数の少ない二つのオーバーロードは、既定の属性lookupと`@`を補って本体へ委譲する。
+本体: [NodeEmitter.Emit](../Smart.Data.Accessor.Generator/Sql/NodeEmitter.cs#L82)。引数の少ない二つのオーバーロードは、既定の属性lookup・メンバーlookupと`@`を補って本体へ委譲する。
 
 | ローカル変数 | 蓄積するもの | 最終的な使われ方 |
 | --- | --- | --- |
@@ -1537,7 +1577,7 @@ Comment("@ id")
 
 一つのパスで動的用コードと静的候補を両方作り、最後に`hasDynamicSql`で採用可能性を決める。静的SQLかどうかをDBや引数値に問い合わせない。
 
-ローカル関数 [EmitParamLine](../Smart.Data.Accessor.Generator/Sql/NodeEmitter.cs#L119)は同じパラメータ設定行を`sb`と`sbStaticParam`の両方へ追加する。静的経路を選んでも必要な設定が失われないための共有点である。
+ローカル関数 [EmitParamLine](../Smart.Data.Accessor.Generator/Sql/NodeEmitter.cs#L100)は同じパラメータ設定行を`sb`と`sbStaticParam`の両方へ追加する。静的経路を選んでも必要な設定が失われないための共有点である。
 
 <a id="sql-section-6-1"></a>
 
@@ -1547,7 +1587,7 @@ Comment("@ id")
 | --- | --- | --- |
 | SqlNode | `__sb.Append("固定SQL");` | 本文へ同じ文字を加える |
 | 単一Input ParameterNode | markerのAppendとAddInParameter | 本文へmarker、別バッファへ設定行 |
-| 複数ParameterNode | `AddInParameters(__sb, __cmd, prefix, values)` | 動的に確定 |
+| 複数ParameterNode | `AddInParameters(__sb, __cmd, prefix, values, ...)`。要素のDbType・サイズ、または要素ごとに設定するラムダを添える | 動的に確定 |
 | RawSqlNode | `__sb.Append(expression);` | 動的に確定 |
 | CodeNode | C#断片をそのまま置く | 動的に確定 |
 | UsingNode | メソッド本文には出さない | 別途ファイルヘッダーへ |
@@ -1560,11 +1600,13 @@ CodeNodeのifが囲む領域にSqlNodeとParameterNodeが並ぶことで、文�
 
 `StringHelper.ExtractRoot`で最初の`.`より前を取り出して既知引数か確認し、属性lookupへ渡す。番号はノードごとに進めるので、条件により実行されないノードがあっても、後続markerの名前は生成時に決まっている。
 
-単純な引数名なら、変換器用`AddInParameter<TConverter,TDb,TClr>`かenumの基底型キャストを選ぶ。`.`を含む式では葉の型がこの層にないため、同じ変換を一律には適用しない。複数値は個々の値の設定をランタイムの`AddInParameters`へ渡す。
+単一のInputの値は、引数の`Binding`を [CodeExpressionHelper.InParameter](../Smart.Data.Accessor.Shared/Helpers/CodeExpressionHelper.cs#L34)へ渡して1行を作る。変換器用`AddInParameter<TConverter,TDb,TClr>`、enumの基底型キャスト、プロバイダ固有型の設定の選び方はPOCOやBuilderと共通である。`.`を含む名前はrootの`Binding`を使わない。rootの方向がInputならメンバーlookupを引き、`引数.プロパティ`の解決結果があればその`Binding`を使う。それ以外の`.`を含む式は束縛の情報なしで渡す。
 
-Output/InputOutput/ReturnValueでは、`AddOutParameter`等が返すDbParameterをハンドルへ代入する行を出す。ハンドルはSQL構築用tryの外で宣言され、実行後にも参照される。
+複数値は [InParameters](../Smart.Data.Accessor.Generator/Sql/NodeEmitter.cs#L207)で`AddInParameters`の呼び出しを作る。要素の`ElementBinding`がなければ、rootの`Binding`からDbTypeとサイズだけを使う。要素にenum・プロバイダ固有型・変換器があれば、要素ごとに`InParameter`と同じ設定をする`static (__c, __n, __v) => ...`のラムダを渡し、なければ要素のDbType・サイズを引数で渡す。
 
-プロバイダ固有型があれば、パラメータを対応する具象型へキャストして固有プロパティを設定する。通常のDbType引数と固有型の設定を同じものとして扱わない。
+Output/InputOutput/ReturnValueでは、`AddOutParameter`等が返すDbParameterをハンドルへ代入する行を出す。DbTypeの指定がなければ`DbType.Object`を使う。InputOutputの初期値は [ConvertedValue](../Smart.Data.Accessor.Shared/Helpers/CodeExpressionHelper.cs#L47)で変換器のToDbやenumのキャストを通す。ハンドルはSQL構築用tryの外で宣言され、実行後にも参照される。
+
+Output/InputOutputでプロバイダ固有型があれば、ハンドルを対応する具象型へキャストして固有プロパティを設定する。通常のDbType引数と固有型の設定を同じものとして扱わない。
 
 <a id="sql-section-6-3"></a>
 
@@ -1578,23 +1620,27 @@ Output/InputOutput/ReturnValueでは、`AddOutParameter`等が返すDbParameter�
 
 ### 7. BuildSqlEmitCodeから参照補完へ
 
-既知の名前にはCancellationToken以外の引数名と、その`@`付き表記を入れる。属性lookupは [TrimVerbatim](../Smart.Data.Accessor.Generator/AccessorModelBuilder.cs#L2395)でC#の逐語識別子記号を外して辞書を引く。
+既知の名前にはCancellationToken以外の引数名と、その`@`付き表記を入れる。属性lookupは [TrimVerbatim](../Smart.Data.Accessor.Generator/AccessorModelBuilder.cs#L2368)でC#の逐語識別子記号を外して辞書を引き、引数の`Binding`・`ElementBinding`・方向・出力ハンドル名を返す。メンバーlookupは [FindMemberBinding](../Smart.Data.Accessor.Generator/AccessorModelBuilder.cs#L2709)で`引数.プロパティ`の形だけを受け付けて`MemberBindings`を引き、そのプロパティの`Binding`を返す。`BuildMemberBindings`が作っておいた変換器や`[DbType]`の診断は、SQLから参照されたときにここで一度だけ報告する。
 
-未知rootの検査では [ReadIdentifier](../Smart.Data.Accessor.Generator/AccessorModelBuilder.cs#L2381) / [CountVerbatim](../Smart.Data.Accessor.Generator/AccessorModelBuilder.cs#L2392)を使い、名前先頭の`@`を考慮しながら識別子を取り出す。引数を根にする`args.Member`は最初のメンバーをチェックし、呼び出し式または候補集合にない名前なら保留する。`dynamic`はこのメンバー検査を飛ばす。
+`BindImplicitProperties`は、[TryReadImplicitName](../Smart.Data.Accessor.Generator/AccessorModelBuilder.cs#L2675) / [SkipWhiteSpace](../Smart.Data.Accessor.Generator/AccessorModelBuilder.cs#L2700)で、既知の引数名でも予約語でも呼び出しでもない名前を読む。その名前を`ImplicitNames`に持つ引数を探し（`Name.Member`の形なら`ImplicitPathNames`を見て、型の静的メンバーと重なる組は除く）、候補が一つなら`/*@ 引数.Name */`へ書き換える。二つ以上ならノードを残し、未知rootの保留から外す。どちらの場合も`ImplicitBinding`として記録する。
+
+未知rootの検査では [ReadIdentifier](../Smart.Data.Accessor.Generator/AccessorModelBuilder.cs#L2354) / [CountVerbatim](../Smart.Data.Accessor.Generator/AccessorModelBuilder.cs#L2365)を使い、名前先頭の`@`を考慮しながら識別子を取り出す。引数を根にする`args.Member`は最初のメンバーをチェックし、呼び出し式または候補集合にない名前なら保留する。`dynamic`はこのメンバー検査を飛ばす。
 
 未使用引数のInfo判定では、ParameterNodeとRawSqlNodeはrootを取り、CodeNodeは引数名の部分文字列が含まれるかを見る。完全な意味解析による参照数ではない。
 
-[ResolveReferences](../Smart.Data.Accessor.Generator/AccessorModelBuilder.cs#L1362)は、保留参照がなければ入力Resultを返す。保留がある場合は [IsResolvable](../Smart.Data.Accessor.Generator/AccessorModelBuilder.cs#L1409)へ問い合わせる。
+[ResolveReferences](../Smart.Data.Accessor.Generator/AccessorModelBuilder.cs#L1368)は、保留参照も暗黙の束縛もなければ入力Resultを返す。保留参照は [IsResolvable](../Smart.Data.Accessor.Generator/AccessorModelBuilder.cs#L1439)へ問い合わせる。
 
 | 参照の種類・状態 | 判定 |
 | --- | --- |
-| rootがInject名、this、base | 認める |
+| rootがInject名、this、base、`ScriptHelper`のメンバー | 認める |
 | rootが未確定の名前 | 元宣言の位置でLookupSymbols |
 | 引数のMember | 保存した型名をSpeculativeTypeInfoで復元し、拡張メソッドも含むLookupSymbols |
 | 元ツリーがない、型を確定できない | ここで誤診断せず、生成後の検査へ任せる |
 | アクセサ内のいずれかのメソッドにSQL由来usingがある | 保留参照検査を通す |
 
-解決したメソッドはPendingReferencesを消し、未解決のものはSDA0507/0508とfallbackシグネチャへ変える。using/helperに存在しない名前を書いた場合や式全体が不正な場合まで、この名前検査だけで保証しているわけではない。
+暗黙の束縛は [CollectPragmaImports](../Smart.Data.Accessor.Generator/AccessorModelBuilder.cs#L1467)で、SQLの`/*!using */`が取り込む静的メンバーと型の名前を集めて比べる。候補が一つで、同じ名前を`/*!using */`も取り込んでいればSDA0512とする。候補が二つ以上で、`/*!using */`も取り込んでいなければSDA0511とする。
+
+解決したメソッドはPendingReferencesとImplicitBindingsを消し、未解決のものはSDA0507/0508/0511/0512とfallbackシグネチャへ変える。using/helperに存在しない名前を書いた場合や式全体が不正な場合まで、この名前検査だけで保証しているわけではない。
 
 <a id="sql-section-8"></a>
 
@@ -1637,7 +1683,7 @@ NodeEmitter:
 
 ### 1. Emitからの全体構造
 
-[AccessorSourceBuilder.Emit](../Smart.Data.Accessor.Generator/AccessorSourceBuilder.cs#L104)の入力はAccessorModelとOptionModel、出力は一つのpartial classのソース文字列である。
+[AccessorSourceBuilder.Emit](../Smart.Data.Accessor.Generator/AccessorSourceBuilder.cs#L70)の入力はAccessorModelとOptionModel、出力は一つのpartial classのソース文字列である。
 
 ```text
 Emit
@@ -1668,7 +1714,7 @@ Emit
 
 ### 2. コンストラクタを決める
 
-[EmitConstructor](../Smart.Data.Accessor.Generator/AccessorSourceBuilder.cs#L294)はメソッドの接続方式をクラス依存へ集約した`RequiresConnectionFactory`を使う。
+[EmitConstructor](../Smart.Data.Accessor.Generator/AccessorSourceBuilder.cs#L258)はメソッドの接続方式をクラス依存へ集約した`RequiresConnectionFactory`を使う。
 
 | Modelの状態 | 生成する依存 |
 | --- | --- |
@@ -1683,22 +1729,22 @@ Providerはnull合体throw、InjectはThrowIfNullの後にフィールドへ代�
 
 ### 3. マッパー共有と名前の決定
 
-[BuildMethodMappings](../Smart.Data.Accessor.Generator/AccessorSourceBuilder.cs#L178)は二つを返す。
+[BuildMethodMappings](../Smart.Data.Accessor.Generator/AccessorSourceBuilder.cs#L142)は二つを返す。
 
 - `MethodMappings`: メソッド番号から利用するMappingSetを引く配列。
 - `MappingSets`: 実際に一度ずつ出力するMappingSetのリスト。
 
 共有キーは`(ElementTypeFullName, UseRecordPrimaryConstructor, QueryColumns)`。返す型だけでなく、列名・getter・変換器・null処理・構築方法が同じかを見る。SQLや引数が違う検索メソッドでも、行変換が同じなら共有できる。
 
-[ShortTypeName](../Smart.Data.Accessor.Generator/AccessorSourceBuilder.cs#L227)は型引数部分を深さで除去し、末尾の型名から有効な識別子の材料を作る。短名を元に`__DataEntityOrdinals`、`__MapDataEntity`などを作り、使用済みの生成名と衝突したら連番を付ける。
+[ShortTypeName](../Smart.Data.Accessor.Generator/AccessorSourceBuilder.cs#L191)は型引数部分を深さで除去し、末尾の型名から有効な識別子の材料を作る。短名を元に`__DataEntityOrdinals`、`__MapDataEntity`などを作り、使用済みの生成名と衝突したら連番を付ける。
 
-[ContainsMappedPropertyName](../Smart.Data.Accessor.Generator/AccessorSourceBuilder.cs#L270)は序数structのフィールド名との衝突、[UniqueStructMemberName](../Smart.Data.Accessor.Generator/AccessorSourceBuilder.cs#L282)は`__From`や`__Match`などの内部メソッド名との衝突を避ける。型の短名を別々に一意化するだけでは、struct名とmapper名の交差衝突を防げないので、生成識別子全体で使用済み名を管理する。
+[ContainsMappedPropertyName](../Smart.Data.Accessor.Generator/AccessorSourceBuilder.cs#L234)は序数structのフィールド名との衝突、[UniqueStructMemberName](../Smart.Data.Accessor.Generator/AccessorSourceBuilder.cs#L246)は`__From`や`__Match`などの内部メソッド名との衝突を避ける。型の短名を別々に一意化するだけでは、struct名とmapper名の交差衝突を防げないので、生成識別子全体で使用済み名を管理する。
 
 <a id="emission-section-4"></a>
 
 ### 4. EmitMethodを出力する順に読む
 
-[EmitMethod](../Smart.Data.Accessor.Generator/AccessorSourceBuilder.cs#L406)は、SQLと実行を合成する中心である。
+[EmitMethod](../Smart.Data.Accessor.Generator/AccessorSourceBuilder.cs#L375)は、SQLと実行を合成する中心である。
 
 **呼び出し元:** Emit。**入力:** SourceBuilder、MethodModel、クラスから取り出したproviderName、対応するMappingSet。**結果:** builderへのメソッド宣言と本体の追記。戻り値はない。SQLの再解析や型シンボルの検索をせず、Modelで確定した分岐をC#の制御フローへ変える。
 
@@ -1714,15 +1760,15 @@ Providerはnull合体throw、InjectはThrowIfNullの後にフィールドへ代�
 
 保存済みSignatureがあればそれを使い、async形では`partial`の前に`async`を差し込む。Signatureが空の場合はModelの型名と引数から組み立てる。テストで直接作ったModelも扱える構造である。
 
-[IsAsyncShape](../Smart.Data.Accessor.Generator/AccessorSourceBuilder.cs#L368) / [IsReaderShape](../Smart.Data.Accessor.Generator/AccessorSourceBuilder.cs#L373)は、この制御フローを選ぶための集合判定。[AppendCodeLines](../Smart.Data.Accessor.Generator/AccessorSourceBuilder.cs#L376)はSQL段階の改行区切りコード片を現在のSourceBuilderの字下げに合わせて挿入する。C#の構文木として再解析したり、CodeNodeのif内部を自動整形したりはしない。
+[IsAsyncShape](../Smart.Data.Accessor.Generator/AccessorSourceBuilder.cs#L332) / [IsReaderShape](../Smart.Data.Accessor.Generator/AccessorSourceBuilder.cs#L337)は、この制御フローを選ぶための集合判定。[AppendCodeLines](../Smart.Data.Accessor.Generator/AccessorSourceBuilder.cs#L340)はSQL段階の改行区切りコード片を現在のSourceBuilderの字下げに合わせて挿入する。C#の構文木として再解析したり、CodeNodeのif内部を自動整形したりはしない。
 
 <a id="emission-section-4-1"></a>
 
 #### 4.1 接続取得と破棄の範囲
 
-通常のQuery/Executeは`using var __cmd`を作る。接続を引数から受け取る場合は閉じていれば開くが、生成メソッドのusing対象は接続自体ではない。transactionならそのConnectionを使い、コマンドへTransactionを設定する。
+同期のQuery/Executeは`using var __cmd`を作る。接続を引数から受け取る場合は閉じていれば開くが、生成メソッドのusing対象は接続自体ではない。transactionならそのConnectionを使い、コマンドへTransactionを設定する。
 
-provider方式は`using var __connection = ...CreateConnection()`を生成し、通常経路では接続もメソッドに所有させる。非同期形ではOpenAsync等を使うが、通常のコマンド・リーダーの宣言は現行コードでは`using var`であり、一律にawait usingへ変える処理ではない。
+provider方式は`__connection = ...CreateConnection()`を生成し、通常経路では接続もメソッドに所有させる。同期形では接続も`using var`で宣言する。非同期形ではOpenAsync等を使い、reader返却形でなければコマンドと接続を`var`で宣言した直後に、[EmitAwaitUsing](../Smart.Data.Accessor.Generator/AccessorSourceBuilder.cs#L369)で`await using var __cmdDisposer = TaskAsyncEnumerableExtensions.ConfigureAwait(__cmd, false);`の形を出して非同期に破棄する。非同期のQueryが開く`__reader`も同じ形である。
 
 reader返却形は、返した後もコマンドと接続が必要なので、usingで閉じずにWrappedReaderへ所有権を移す。`EmitMethod`のtry/catchはコマンド作成後、SQL設定からreader返却までを囲む。接続の取得やOpenそのものまで同じtryに含まれている、と広く読み替えない。
 
@@ -1748,13 +1794,13 @@ EmitMethod
 
 #### 5.1 DirectSqlとProcedure
 
-[EmitDirectSqlSetup](../Smart.Data.Accessor.Generator/AccessorSourceBuilder.cs#L632)は指定されたSQL引数をCommandTextへ設定し、それ以外の値引数を処理する。構造引数は除外し、POCOならプロパティごとに [EmitPocoPropertyParameter](../Smart.Data.Accessor.Generator/AccessorSourceBuilder.cs#L63)へ委譲する。
+[EmitDirectSqlSetup](../Smart.Data.Accessor.Generator/AccessorSourceBuilder.cs#L639)は指定されたSQL引数をCommandTextへ設定し、それ以外の値引数を処理する。構造引数とReturnValueの引数は除外し、POCOなら [EmitPocoProperties](../Smart.Data.Accessor.Generator/AccessorSourceBuilder.cs#L686)でプロパティごとに処理する。
 
-[EmitProcedureSetup](../Smart.Data.Accessor.Generator/AccessorSourceBuilder.cs#L731)はCommandType.StoredProcedureと手続き名を設定し、同様にパラメータを追加する。`MapsProcedureReturnValue`なら別途`__returnValue`をDbType.Int32で追加する。
+[EmitProcedureSetup](../Smart.Data.Accessor.Generator/AccessorSourceBuilder.cs#L700)はCommandType.StoredProcedureと手続き名を設定し、同様にパラメータを追加する。`MapsProcedureReturnValue`なら別途`__returnValue`をDbType.Int32で追加する。
 
 単純な引数のDB名は`BindMarker + parameter.Name`。POCOなら`BindMarker + property.ParamName`。2way SQLの出現番号`@p0`とは別の命名経路である。
 
-[EmitProviderDbTypeAssignment](../Smart.Data.Accessor.Generator/AccessorSourceBuilder.cs#L720)は具象DbParameter型、プロパティ名、値式の三つがそろった場合にだけ専用型設定を出す。OUT/InOutのようにハンドルがある場合に共用される。
+どちらも値一つ分を [EmitDirectedParameter](../Smart.Data.Accessor.Generator/AccessorSourceBuilder.cs#L17)で出す。Inputは`CodeExpressionHelper.InParameter`の1行、Output・InputOutput・ReturnValueは`AddOutParameter`等が返すDbParameterをハンドルへ代入する行である。DbTypeの指定がなければ`DbType.Object`を使う。ハンドルを持つ方向でプロバイダ専用型があれば、ハンドルを具象DbParameter型へキャストして専用プロパティを設定する。
 
 <a id="emission-section-5-2"></a>
 
@@ -1762,19 +1808,18 @@ EmitMethod
 
 | メソッド | 主な呼び出し元 | 作るもの |
 | --- | --- | --- |
-| [BuildInParameterCall](../Smart.Data.Accessor.Generator/AccessorSourceBuilder.cs#L17) | DirectSql / ProcedureのInput | AddInParameterのメソッド名と渡す値式 |
-| [BuildParameterValueExpression](../Smart.Data.Accessor.Generator/AccessorSourceBuilder.cs#L22) | 上記、InputOutput | 引数名、ToDb、nullableガード、enumキャスト |
-| [BuildPocoInParameterCall](../Smart.Data.Accessor.Generator/AccessorSourceBuilder.cs#L58) | POCOのInput | 変換器用overloadと`args.Property` |
-| [BuildPocoValueExpression](../Smart.Data.Accessor.Generator/AccessorSourceBuilder.cs#L40) | POCOの設定処理 | プロパティのToDbやenumキャスト式 |
-| [BuildScalarReadExpression](../Smart.Data.Accessor.Generator/AccessorSourceBuilder.cs#L91) | ExecuteScalarの実行 | ConvertScalar、必要ならFromDbで包む式 |
+| [CodeExpressionHelper.InParameter](../Smart.Data.Accessor.Shared/Helpers/CodeExpressionHelper.cs#L34) | EmitDirectedParameterのInput、2way SQL、Builder | 変換器用overload、enumキャスト、プロバイダ専用型の設定、DbType・サイズを含む1行 |
+| [CodeExpressionHelper.ConvertedValue](../Smart.Data.Accessor.Shared/Helpers/CodeExpressionHelper.cs#L47) | InputOutput | ToDb（nullableガードつき）やenumキャストを通した値式 |
+| [BuildOutputValueExpression](../Smart.Data.Accessor.Generator/AccessorSourceBuilder.cs#L52) | EmitOutputWriteback | GetOutputValue、変換器があればFromDbで包む式 |
+| [BuildScalarReadExpression](../Smart.Data.Accessor.Generator/AccessorSourceBuilder.cs#L57) | ExecuteScalarの実行 | ConvertScalar、必要ならFromDbで包む式 |
 
-Inputで変換器を使う場合は、元の値を`AddInParameter<TConverter,TDb,TClr>`へ渡し、共通ランタイムにnull処理とToDbを任せる。InputOutputでは通常のAddInOutParameterへ渡す値を作るため、ToDbを含む式を直接組み立てる。見た目が似た二種類の補助関数がある理由である。
+Inputで変換器を使う場合は、元の値を`AddInParameter<TConverter,TDb,TClr>`へ渡し、共通ランタイムにnull処理とToDbを任せる。InputOutputでは通常のAddInOutParameterへ渡す値を作るため、ToDbを含む式を直接組み立てる。見た目が似た二種類の補助関数がある理由である。どちらも`ValueBindingInfo`を受け取るので、引数・POCOのプロパティ・2way SQLで同じ式になる。BuilderもInputの設定に`InParameter`を使う。
 
 <a id="emission-section-6"></a>
 
 ### 6. EmitInvocationの分岐
 
-[EmitInvocation](../Smart.Data.Accessor.Generator/AccessorSourceBuilder.cs#L939)は、まずreader形を [EmitReaderInvocation](../Smart.Data.Accessor.Generator/AccessorSourceBuilder.cs#L858)へ委譲し、その次にExecute/ExecuteScalar、それ以外にQueryの読み取りを出す。
+[EmitInvocation](../Smart.Data.Accessor.Generator/AccessorSourceBuilder.cs#L849)は、まずreader形を [EmitReaderInvocation](../Smart.Data.Accessor.Generator/AccessorSourceBuilder.cs#L768)へ委譲し、その次にExecute/ExecuteScalar、それ以外にQueryの読み取りを出す。
 
 <a id="emission-section-6-1"></a>
 
@@ -1804,40 +1849,41 @@ Inputで変換器を使う場合は、元の値を`AddInParameter<TConverter,TDb
 | Scalar | 最初の行だけ変換。行がなければdefault |
 | TaskScalar / ValueTaskScalar | 単一行の非同期形 |
 
-[QueryReaderBehavior](../Smart.Data.Accessor.Generator/AccessorSourceBuilder.cs#L934)は複数行でSingleResult、単一行でSingleResult | SingleRowを返す。SequentialAccessを付けないのは、生成マッパーがプロパティ順に読み、実際のordinal昇順を保証しないためである。
+[QueryReaderBehavior](../Smart.Data.Accessor.Generator/AccessorSourceBuilder.cs#L844)は複数行でSingleResult、単一行でSingleResult | SingleRowを返す。SequentialAccessを付けないのは、生成マッパーがプロパティ順に読み、実際のordinal昇順を保証しないためである。
 
 <a id="emission-section-6-3"></a>
 
 #### 6.3 Reader返却とCommandBehavior
 
-[EmitReaderInvocation](../Smart.Data.Accessor.Generator/AccessorSourceBuilder.cs#L858)はコマンドとreader、所有する場合はconnectionをWrappedReaderへ渡す。引数接続なら、生成コードが開いたときだけCloseConnectionを加える。ユーザーのReaderBehaviorがあればORする。
+[EmitReaderInvocation](../Smart.Data.Accessor.Generator/AccessorSourceBuilder.cs#L768)はコマンドとreader、所有する場合はconnectionをWrappedReaderへ渡す。引数接続なら、生成コードが開いたときだけCloseConnectionを加える。ユーザーのReaderBehaviorがあればORする。
 
-[CommandBehaviorText](../Smart.Data.Accessor.Generator/AccessorSourceBuilder.cs#L903)は既知のflagを名前付きC#式へ変え、未知の残りbitは数値キャストで保持する。これはDB動作を評価する関数ではなく、flag値のソース表現を作る関数である。
+[CommandBehaviorText](../Smart.Data.Accessor.Generator/AccessorSourceBuilder.cs#L813)は既知のflagを名前付きC#式へ変え、未知の残りbitは数値キャストで保持する。これはDB動作を評価する関数ではなく、flag値のソース表現を作る関数である。
 
 <a id="emission-section-7"></a>
 
 ### 7. OutputBindingを実際の代入にする
 
-[EmitOutputWriteback](../Smart.Data.Accessor.Generator/AccessorSourceBuilder.cs#L825)には二経路ある。
+[EmitOutputWriteback](../Smart.Data.Accessor.Generator/AccessorSourceBuilder.cs#L746)には二経路ある。
 
 ```text
 WritebackTargetあり（POCO）
     args.Total = GetOutputValue<T>(handle)
-    変換器ありならTDbとして読みFromDbを呼ぶ
+    型はWritebackTypeFullName、変換器はOutputBinding.Converter
 
 WritebackTargetなし（通常out/ref引数）
     ParameterNameで元のParameterModelを探す
     RefKindがNoneならスキップ
     引数 = GetOutputValue<引数型>(handle)
+    変換器はParameterModel.Binding.Converter
 ```
 
-POCO経路にある`ConverterTypeFullName`でのFromDb処理は、通常out/ref経路にそのまま複製されてはいない。コメント上の一般説明だけでなく、分岐ごとに実際にどの型をGetOutputValueへ渡すかを確認する。
+どちらの経路も右辺は [BuildOutputValueExpression](../Smart.Data.Accessor.Generator/AccessorSourceBuilder.cs#L52)で作る。変換器がなければ`GetOutputValue<T>(handle)!`である。変換器があれば、`handle.Value`がnullかDBNullなら`default(T)`、それ以外はTDbとして読んで`FromDb`を呼ぶ。2way SQLのOUT引数は、WritebackTargetを持たないのでout/ref引数の経路で書き戻す。
 
 <a id="emission-section-8"></a>
 
 ### 8. 一列の読み取り式とオブジェクト構築
 
-[BuildColumnReadExpression](../Smart.Data.Accessor.Generator/AccessorSourceBuilder.cs#L1137)が作るのは代入の右辺である。列が存在するかは呼び出し元が扱い、この関数はDB NULLと読み取り型を扱う。
+[BuildColumnReadExpression](../Smart.Data.Accessor.Generator/AccessorSourceBuilder.cs#L1050)が作るのは代入の右辺である。列が存在するかは呼び出し元が扱い、この関数はDB NULLと読み取り型を扱う。
 
 | ColumnInfoの状態 | 右辺の生成形 |
 | --- | --- |
@@ -1847,7 +1893,7 @@ POCO経路にある`ConverterTypeFullName`でのFromDb処理は、通常out/ref�
 
 型別・converter経路は、SkipNullCheckでなければIsDBNullの三項式で囲む。`default(int?)`のように型を明示するのは、三項式の型推論でnullableのnullが0に化けることを避けるためである。GetValue<T>の経路は共通ヘルパー側のNULL処理を使う。
 
-[EmitRowMapperMethod](../Smart.Data.Accessor.Generator/AccessorSourceBuilder.cs#L1190)はその式を、生成計画の構築方式へ埋め込む。
+[EmitRowMapperMethod](../Smart.Data.Accessor.Generator/AccessorSourceBuilder.cs#L1103)はその式を、生成計画の構築方式へ埋め込む。
 
 | 構築方式 | 列があるとき | 列がない／無視するとき |
 | --- | --- | --- |
@@ -1862,7 +1908,7 @@ POCO経路にある`ConverterTypeFullName`でのFromDb処理は、通常out/ref�
 
 ### 9. EmitOrdinalCacheStructの二段階
 
-[EmitOrdinalCacheStruct](../Smart.Data.Accessor.Generator/AccessorSourceBuilder.cs#L1427)は生成時に列名をグループ化し、その結果を使う実行時コードを出す。
+[EmitOrdinalCacheStruct](../Smart.Data.Accessor.Generator/AccessorSourceBuilder.cs#L1340)は生成時に列名をグループ化し、その結果を使う実行時コードを出す。
 
 <a id="emission-section-9-1"></a>
 
@@ -1888,7 +1934,7 @@ structのフィールド名はプロパティ名、コンストラクタ引数�
 
 #### 9.2 少数列の直接比較
 
-[EmitDirectComparisonFromBody](../Smart.Data.Accessor.Generator/AccessorSourceBuilder.cs#L1590)はグループごとのintローカルを-1で初期化し、GetName(i)を期待列名と比較するコードを出す。最初に一致したordinalを保持し、全グループ解決で打ち切る。1グループなら単純な一致とbreakだけになる。
+[EmitDirectComparisonFromBody](../Smart.Data.Accessor.Generator/AccessorSourceBuilder.cs#L1503)はグループごとのintローカルを-1で初期化し、GetName(i)を期待列名と比較するコードを出す。最初に一致したordinalを保持し、全グループ解決で打ち切る。1グループなら単純な一致とbreakだけになる。
 
 列名グループ数が16以下なら原則この経路。生成時に比較対象を列挙できるので、実行時の辞書を作る必要がない。
 
@@ -1896,7 +1942,7 @@ structのフィールド名はプロパティ名、コンストラクタ引数�
 
 #### 9.3 多数列のサンプリングハッシュ
 
-グループ数が閾値を超えると [SelectSamplingTriple](../Smart.Data.Accessor.Generator/AccessorSourceBuilder.cs#L1380)で、列名のどの三文字をハッシュに使うかを選ぶ。
+グループ数が閾値を超えると [SelectSamplingTriple](../Smart.Data.Accessor.Generator/AccessorSourceBuilder.cs#L1293)で、列名のどの三文字をハッシュに使うかを選ぶ。
 
 ```text
 SelectSamplingTriple
@@ -1909,11 +1955,11 @@ SelectSamplingTriple
     安全な候補なし           → null（直接比較）
 ```
 
-[IsSamplingTripleSafe](../Smart.Data.Accessor.Generator/AccessorSourceBuilder.cs#L1349)は、期待する全列名のサンプル位置がASCIIかを見る。生成器と対象アプリで異なるランタイム／Unicodeの処理を使っても、ハッシュ定数と実行時計算が食い違わないようにするためである。文字単位の大文字化だけでは、すべてのUnicodeのOrdinalIgnoreCaseと同じ判定にはならない。
+[IsSamplingTripleSafe](../Smart.Data.Accessor.Generator/AccessorSourceBuilder.cs#L1262)は、期待する全列名のサンプル位置がASCIIかを見る。生成器と対象アプリで異なるランタイム／Unicodeの処理を使っても、ハッシュ定数と実行時計算が食い違わないようにするためである。文字単位の大文字化だけでは、すべてのUnicodeのOrdinalIgnoreCaseと同じ判定にはならない。
 
-[CountSamplingCollisions](../Smart.Data.Accessor.Generator/AccessorSourceBuilder.cs#L1366)は [ComputeSamplingHash](../Smart.Data.Accessor.Generator/AccessorSourceBuilder.cs#L1338)の重複を数える。ハッシュ式は概ね`長さ << 16 XOR 大文字化した3文字のシフト値`で、生成時と実行時に同じ式を使う。
+[CountSamplingCollisions](../Smart.Data.Accessor.Generator/AccessorSourceBuilder.cs#L1279)は [ComputeSamplingHash](../Smart.Data.Accessor.Generator/AccessorSourceBuilder.cs#L1251)の重複を数える。ハッシュ式は概ね`長さ << 16 XOR 大文字化した3文字のシフト値`で、生成時と実行時に同じ式を使う。
 
-[EmitHashMatchMethod](../Smart.Data.Accessor.Generator/AccessorSourceBuilder.cs#L1529)は、ハッシュごとに列名候補をまとめたswitchを出す。同じハッシュを別々のcaseにするとC#として重複ラベルになるので、衝突を一つのcase内のEquals列にする。ハッシュの一致は候補の絞り込みに過ぎず、最後は必ずOrdinalIgnoreCaseで文字列を比較する。
+[EmitHashMatchMethod](../Smart.Data.Accessor.Generator/AccessorSourceBuilder.cs#L1442)は、ハッシュごとに列名候補をまとめたswitchを出す。同じハッシュを別々のcaseにするとC#として重複ラベルになるので、衝突を一つのcase内のEquals列にする。ハッシュの一致は候補の絞り込みに過ぎず、最後は必ずOrdinalIgnoreCaseで文字列を比較する。
 
 `__From`の実行時本体ではstackallocしたordinal配列を-1で埋め、readerの列を走査し、`__Match`が返すグループ番号へ実際のordinalを保存する。解決済みのグループは上書きせず、全件解決で打ち切る。最後に`groupIndexByColumn`で各プロパティのフィールドへ展開する。
 
@@ -1954,7 +2000,7 @@ flowchart LR
 | 生成側で確定するもの | 実行時に渡すもの | ヘルパーの責務 |
 | --- | --- | --- |
 | `@p0`等の名前、overload、DbType/Size指定 | コマンドと実際の引数値 | DbParameterの生成・設定・追加 |
-| INリストの名前prefix | IEnumerableの実体 | 件数に応じたmarker列とパラメータの追加 |
+| INリストの名前prefix、要素のDbType/Sizeか要素ごとに設定するラムダ | IEnumerableの実体 | 件数に応じたmarker列とパラメータの追加 |
 | Converterの型引数 | nullableを含む実際の値 | nullを考慮し、非null値にToDbを適用 |
 | スカラー／OUTの取得型T | ExecuteScalarの結果／ハンドルのValue | DBNull処理と必要な値変換 |
 | 専用getterがない列の取得型T | readerとordinal | GetValueからTへの読み取り |
@@ -1963,7 +2009,9 @@ flowchart LR
 
 Converter版はTClrとNullable<TClr>のoverloadに分かれる。nullならToDbを呼ばず、値があればTConverter.ToDbへ渡し、その結果を通常のAddInParameterへ渡す。Generatorは変換器の選択を済ませ、ランタイムは一回の呼び出しにおける値の変換を行う。
 
-[AddInParameters](../Smart.Data.Accessor/Helpers/ExecuteHelper.cs#L96)は、IReadOnlyListなら添字、それ以外なら列挙で値を取り出す。[AppendInParameter](../Smart.Data.Accessor/Helpers/ExecuteHelper.cs#L141)が`prefix_index`の名前を作り、開き括弧またはカンマ、marker、DbParameterを同じ順序で追加する。null／空なら`(NULL)`だけを出す。
+[AddInParameters](../Smart.Data.Accessor/Helpers/ExecuteHelper.cs#L96)はDbTypeとSizeを受け、もう一つの [AddInParameters](../Smart.Data.Accessor/Helpers/ExecuteHelper.cs#L99)は要素ごとの設定を`Action<DbCommand, string, T>`で受ける。前者は`TypedBinder`、後者は`DelegateBinder`という構造体に包んで共通の`AppendInParameters`へ渡す。enum・プロバイダ専用型・変換器を持つ要素は、Generatorが後者のラムダで`AddInParameter`の1行を渡す。
+
+値は、IReadOnlyListなら添字、それ以外なら列挙で取り出す。[AppendInParameter](../Smart.Data.Accessor/Helpers/ExecuteHelper.cs#L148)が`prefix_index`の名前を作り、開き括弧またはカンマ、DbParameter、markerを同じ順序で追加する。null／空なら`(NULL)`だけを出す。
 
 ```text
 生成時: ParameterNode(ids, IsMultiple=true)
@@ -1974,7 +2022,7 @@ Converter版はTClrとNullable<TClr>のoverloadに分かれる。nullならToDb�
     → Parametersへ (@p0_0,10) / (@p0_1,20)
 ```
 
-[ConvertScalar](../Smart.Data.Accessor/Helpers/ExecuteHelper.cs#L24)と[GetOutputValue](../Smart.Data.Accessor/Helpers/ExecuteHelper.cs#L193)は、null/DBNull → default、すでにT → その値、その他 → ConvertTo、という三段階。[GetValue](../Smart.Data.Accessor/Helpers/ExecuteHelper.cs#L241)はreader.IsDBNullを先に調べて同様の経路へ入る。ConvertToはNullableの基底型を含むTypeCache<T>を使い、enumならEnum.ToObject、それ以外ならInvariantCultureのConvert.ChangeTypeを使う。
+[ConvertScalar](../Smart.Data.Accessor/Helpers/ExecuteHelper.cs#L24)と[GetOutputValue](../Smart.Data.Accessor/Helpers/ExecuteHelper.cs#L235)は、null/DBNull → default、すでにT → その値、その他 → ConvertTo、という三段階。[GetValue](../Smart.Data.Accessor/Helpers/ExecuteHelper.cs#L283)はreader.IsDBNullを先に調べて同様の経路へ入る。ConvertToはNullableの基底型を含むTypeCache<T>を使い、enumならEnum.ToObject、それ以外ならInvariantCultureのConvert.ChangeTypeを使う。
 
 この共通変換があるため、Generator内のBuildScalarReadExpressionやBuildColumnReadExpressionは、必要な型引数と呼び出し先の選択に集中できる。通常のQueryのGetInt64等は生成コードからreaderへ直接呼ばれ、このヘルパーを必ず通るわけではない。
 
@@ -2002,7 +2050,7 @@ Converter版はTClrとNullable<TClr>のoverloadに分かれる。nullならToDb�
 
 GetterやRead等は内側のreaderへ委譲し、ラッパー固有の役割は資源の寿命を一つにすることにある。Disposeはreader → command → ownedConnection、DisposeAsyncも同じ順に非同期破棄する。
 
-一方、[Close](../Smart.Data.Accessor/Helpers/WrappedReader.cs#L187)はreader.Closeへの委譲だけで、ラッパーが保持する全資源のDisposeを直接呼ぶ実装ではない。呼び出し側のusing／await usingと、生成側が付けるCommandBehavior.CloseConnectionを、それぞれの役割として読む。
+一方、[Close](../Smart.Data.Accessor/Helpers/WrappedReader.cs#L212)はreader.Closeへの委譲だけで、ラッパーが保持する全資源のDisposeを直接呼ぶ実装ではない。呼び出し側のusing／await usingと、生成側が付けるCommandBehavior.CloseConnectionを、それぞれの役割として読む。
 
 <a id="emission-section-11-4"></a>
 
@@ -2072,9 +2120,10 @@ QueryBuilderGenerator.Initialize
     │    ├─ ClassScanner.EnumerateMethods
     │    ├─ MethodResolver.Resolve
     │    │    ├─ EntityTableName
-    │    │    ├─ ResolveValueParam → ColumnName / HasAttribute
-    │    │    └─ ReadEntityColumns → ResolveColumn
-    │    │         └─ MappingResolver.ResolveTypeHandler
+    │    │    ├─ ReadEntityColumns → ResolveColumn
+    │    │    │    └─ ValueBindingResolver.Resolve / IsConverterProblem / ToDiagnostic
+    │    │    └─ ResolveValueParams → ColumnName / HasAttribute / FindColumn / IsSameValueType
+    │    │         └─ ValueBindingResolver.HasValueAttributes / ValueBindingResolver.Resolve
     │    └─ Targetsのデリゲート
     │         BuildInsert / BuildUpdate / BuildDelete / BuildCount /
     │         BuildTruncate / BuildSelect / BuildSelectSingle
@@ -2117,27 +2166,32 @@ QueryBuilderGenerator.Initialize
 | 値引数 | connection / transaction / CancellationTokenを除く | ヘルパーのシグネチャ |
 | エンティティ引数 | ページング属性がなく、指定型と一致する最初の値引数 | entity.Propertyの値式 |
 | 列一覧 | エンティティのpublic getter、Ignoreを除外 | INSERT列、UPDATEのSET/WHERE、SELECT列 |
-| バインドの型情報 | DbType、TypeMap、変換器、enum | AddInParameterのコード |
+| 値引数と列の組 | Targetsの各行の`ParameterPairing`。`KeysInOrder`はキー列を順に、その後ろと`ByName`は列名で探す | 値引数の列名と`Binding` |
+| バインドの型情報 | コアと同じ`ValueBindingResolver.Resolve`で、DbType、プロバイダ専用型、変換器、TypeMap、enumを`ValueBindingInfo`にまとめる | `CodeExpressionHelper.InParameter`のコード |
 
-[EntityTableName](../Smart.Data.Accessor.Shared/Builders/MethodResolver.cs#L244)と [ColumnName](../Smart.Data.Accessor.Shared/Builders/MethodResolver.cs#L237)は明示Nameを優先する小さな境界である。明示名をNamingで再変換しない。テーブル名を決められなければSDA1003とnullを返し、StandardModelBuilderはそのメソッドをスキップする。
+[EntityTableName](../Smart.Data.Accessor.Shared/Builders/MethodResolver.cs#L251)と [ColumnName](../Smart.Data.Accessor.Shared/Builders/MethodResolver.cs#L244)は明示Nameを優先する小さな境界である。明示名をNamingで再変換しない。テーブル名を決められなければSDA1003とnullを返し、StandardModelBuilderはそのメソッドをスキップする。
 
 <a id="builders-section-4-1"></a>
 
 #### 4.1 値引数の解決
 
-[ResolveValueParam](../Smart.Data.Accessor.Shared/Builders/MethodResolver.cs#L84)は型名、DB名として使う列名、enum基底型、DbType、サイズ、Limit/Offsetフラグを作る。[HasAttribute](../Smart.Data.Accessor.Shared/Builders/MethodResolver.cs#L251)がページング属性の存在を確認する。
+[ResolveValueParams](../Smart.Data.Accessor.Shared/Builders/MethodResolver.cs#L83)は値引数ごとに型名、DB名として使う列名、`Binding`、Limit/Offsetフラグを作る。[HasAttribute](../Smart.Data.Accessor.Shared/Builders/MethodResolver.cs#L258)がページング属性の存在を確認する。
 
-このParameterBindingにはコアのParameterModelにあるすべての情報はない。現行の標準Builderの値引数経路はTypeHandler変換器を持たず、明示DbTypeとTypeMapの既定、enum変換を中心に扱う。
+ページング属性のない引数は、Targetsの行が指定する`ParameterPairing`でエンティティの列と組にする。`KeysInOrder`（Delete・SelectSingle）はi番目の引数をi番目のキー列に当て、列名をキー列の名前にする。キーより後ろの引数と`ByName`（Insert）は、[FindColumn](../Smart.Data.Accessor.Shared/Builders/MethodResolver.cs#L138)が列名を大小を区別せずに探す。この場合の列名は引数から決めたもののまま。SourceBuilderは組み直さず、この列名を使う。
+
+組の列があり、引数に値の属性がなく（[ValueBindingResolver.HasValueAttributes](../Smart.Data.Accessor.Shared/Helpers/ValueBindingResolver.cs#L121)）、[IsSameValueType](../Smart.Data.Accessor.Shared/Builders/MethodResolver.cs#L150)で型が同じ（`Nullable`は見ない）ときは、列のプロパティの属性を引数の型で解決する。引数に`[DbType]`・`[DbType<TEnum>]`・`[AnsiString]`・`[SqlSize]`・`[TypeHandler]`が1つでもあれば、引数の属性だけを使う。
+
+`Binding`はコアの引数と同じ`ValueBindingResolver.Resolve`で作るので、DbType・サイズ・enum・プロバイダ専用型・変換器・TypeMapの扱いはコアと同じになる。問題のリストには`[]`を渡して捨てる。同じ引数はコアも解析し、SDA0006などで報告するためである。列から引き継いだ変換器の誤りもここでは報告しない。列の誤りとして§4.2の規則で報告される。
 
 <a id="builders-section-4-2"></a>
 
 #### 4.2 エンティティ列の解決
 
-[ReadEntityColumns](../Smart.Data.Accessor.Shared/Builders/MethodResolver.cs#L206)は列属性を読み、KeyOrderでキーの相対順序を整える。キー以外の位置を保ちながら、キーの置かれた位置へソート済みキーを戻す処理なので、常に全キーを列一覧の先頭へ集めるわけではない。
+[ReadEntityColumns](../Smart.Data.Accessor.Shared/Builders/MethodResolver.cs#L213)は列属性を読み、KeyOrderでキーの相対順序を整える。キー以外の位置を保ちながら、キーの置かれた位置へソート済みキーを戻す処理なので、常に全キーを列一覧の先頭へ集めるわけではない。
 
-[ResolveColumn](../Smart.Data.Accessor.Shared/Builders/MethodResolver.cs#L120)はプロパティのTypeHandler、明示DbType、TypeMapを解決する。TypeHandlerと同じCLR型へのTypeMapが併存すれば、既定が使われないことをSDA1007で知らせる。
+[ResolveColumn](../Smart.Data.Accessor.Shared/Builders/MethodResolver.cs#L153)はプロパティの型と属性を`ValueBindingResolver.Resolve`へ渡して`Binding`を作る。変換器が決まり、同じCLR型へのTypeMapも併存すれば、既定が使われないことをSDA1007で知らせる。
 
-[MappingResolver.ResolveTypeHandler](../Smart.Data.Accessor.Shared/Builders/MappingResolver.cs#L11)はプロパティ明示指定を優先し、なければmethod → class → profileを型キーで探す。コアのConverterResolverと探索部品を共有するが、ここでは同じ変換器検証診断を再度発行しない。出力に必要な型名はConverterBindingへ格納する。
+見つかった問題は [ToDiagnostic](../Smart.Data.Accessor.Shared/Builders/MethodResolver.cs#L199)でSDA1004、SDA1009〜SDA1014へ変える。DbTypeの問題（SDA1004、SDA1009、SDA1010）はどのメソッドでも報告する。変換器の問題（SDA1011〜SDA1014、[IsConverterProblem](../Smart.Data.Accessor.Shared/Builders/MethodResolver.cs#L196)）は、エンティティを引数に取って値を束縛するメソッドでだけ報告する。`Resolve`は`entityParam is not null`を`bindsValues`として渡す。読む側の変換器の誤りはコアがSDA0304などで報告するので、Selectのメソッドで同じ問題を二重に報告しない。
 
 <a id="builders-section-5"></a>
 
@@ -2175,13 +2229,13 @@ QueryBuilderGenerator.Initialize
 | --- | --- | --- |
 | [EmitInsert](../Smart.Data.Accessor.Generator/Builders/StandardSourceBuilder.cs#L46) | entityモードは非DatabaseManaged列、引数モードはBindParams | entity.Property、または引数 |
 | [EmitUpdate](../Smart.Data.Accessor.Generator/Builders/StandardSourceBuilder.cs#L76) | SETは非Key・非DatabaseManaged、WHEREはKey | SETはProperty名、Keyは`k_`付きmarker |
-| [EmitDelete](../Smart.Data.Accessor.Generator/Builders/StandardSourceBuilder.cs#L125) | BindParamsがあればWHERE。キー列を順番で対応付け、余りは引数の列名 | 値引数 |
-| [EmitSelect](../Smart.Data.Accessor.Generator/Builders/StandardSourceBuilder.cs#L154) | 明示列一覧と、あればLimit/Offset | ページング引数。offset→limitの順で追加 |
-| [EmitSelectSingle](../Smart.Data.Accessor.Generator/Builders/StandardSourceBuilder.cs#L190) | 明示列一覧、キー順に対応したWHERE | 値引数 |
+| [EmitDelete](../Smart.Data.Accessor.Generator/Builders/StandardSourceBuilder.cs#L125) | BindParamsがあればWHERE。列名は各引数の`ColumnName` | 値引数 |
+| [EmitSelect](../Smart.Data.Accessor.Generator/Builders/StandardSourceBuilder.cs#L152) | 明示列一覧と、あればLimit/Offset | ページング引数。offset→limitの順で追加 |
+| [EmitSelectSingle](../Smart.Data.Accessor.Generator/Builders/StandardSourceBuilder.cs#L188) | 明示列一覧と、各引数の`ColumnName`によるWHERE | 値引数 |
 
 Selectは通常の値引数から任意のWHERE条件を自動生成しない。SelectSingleの「単一」はコア側の戻り値形とも組み合わせて実現され、ここで必ずLIMIT 1を追加する処理ではない。Countも任意の値引数からWHEREを生成するものではない。Modelに値引数があるというだけで、すべての操作がそれを同じように使うと考えない。
 
-[Quote](../Smart.Data.Accessor.Generator/Builders/StandardSourceBuilder.cs#L225)はSQL識別子を二重引用符で囲み、内部の二重引用符を二重化する。[AppendPaging](../Smart.Data.Accessor.Generator/Builders/StandardSourceBuilder.cs#L227)は指定があるLIMIT/OFFSET句を追加する。SQL識別子の引用と、C#文字列リテラルのエスケープは別工程である。
+[Quote](../Smart.Data.Accessor.Generator/Builders/StandardSourceBuilder.cs#L221)はSQL識別子を二重引用符で囲み、内部の二重引用符を二重化する。[AppendPaging](../Smart.Data.Accessor.Generator/Builders/StandardSourceBuilder.cs#L223)は指定があるLIMIT/OFFSET句を追加する。SQL識別子の引用と、C#文字列リテラルのエスケープは別工程である。
 
 <a id="builders-section-7"></a>
 
@@ -2193,11 +2247,9 @@ Selectは通常の値引数から任意のWHERE条件を自動生成しない。
 | [CloseMethod](../Smart.Data.Accessor.Shared/Builders/SqlEmit.cs#L30) | SourceBuilder → スコープを閉じる | 末尾 |
 | [BindParams](../Smart.Data.Accessor.Shared/Builders/SqlEmit.cs#L32) | ValueParams → Limit/Offsetを除いた列 | INSERT引数モード、DELETE、SelectSingle |
 | [EmitCommandText](../Smart.Data.Accessor.Shared/Builders/SqlEmit.cs#L35) | SQL文字列 → C#のCommandText代入 | 全操作 |
-| [EmitColumnParameter](../Smart.Data.Accessor.Shared/Builders/SqlEmit.cs#L38) | DB名・値式・ColumnBinding → AddInParameter | entityのINSERT/UPDATE |
-| [ColumnValueArg](../Smart.Data.Accessor.Shared/Builders/SqlEmit.cs#L61) | 値式と列型情報 → enumキャスト等 | 上記の変換器なし経路 |
-| [EmitValueParamBinding](../Smart.Data.Accessor.Shared/Builders/SqlEmit.cs#L66) | ParameterBinding → AddInParameter | 値引数のバインド |
-| [ValueParamArg](../Smart.Data.Accessor.Shared/Builders/SqlEmit.cs#L74) | 引数情報 → 識別子かenumキャスト | 上記 |
-| [MemberAccess](../Smart.Data.Accessor.Shared/Builders/SqlEmit.cs#L79) | 引数名とプロパティ名 → C#のメンバーアクセス式 | entityの値式 |
+| [EmitColumnParameter](../Smart.Data.Accessor.Shared/Builders/SqlEmit.cs#L38) | DB名・値式・ColumnBinding → `CodeExpressionHelper.InParameter`の1行 | entityのINSERT/UPDATE |
+| [EmitValueParamBinding](../Smart.Data.Accessor.Shared/Builders/SqlEmit.cs#L43) | ParameterBinding → `CodeExpressionHelper.InParameter`の1行 | 値引数のバインド |
+| [MemberAccess](../Smart.Data.Accessor.Shared/Builders/SqlEmit.cs#L48) | 引数名とプロパティ名 → C#のメンバーアクセス式 | entityの値式 |
 
 ColumnFlagsの`IsKey` / `IsDatabaseManaged`、ParameterFlagsの`IsLimit` / `IsOffset`はbitフラグを読む小さい拡張メソッドである。SQLに必要な役割を名前付きの判定へ変え、Emit側が属性シンボルを参照しなくて済むようにしている。
 
@@ -2233,7 +2285,7 @@ Modelは、次段がシンボルやSQLを再解釈せずに使える情報の契
 | 完成した2way SQLのStaticSqlTextが非null | 生成時にSQL本文を確定できた | literalとStaticParameterCodeを出す |
 | 完成した2way SQLのStaticSqlTextがnull | 静的候補を採用しない | 動的経路でSqlEmitCodeを挿入する。診断付き失敗結果でもnullになり得る |
 | BuildSqlEmitCodeのCodeが空で診断あり | 空SQLや字句解析失敗等 | 戻り値に成功フラグはない。呼び出し側はこの組も保持でき、Error診断がビルドを失敗させる |
-| PendingReferencesが空 | この段階で持ち越す名前検査がない | ResolveReferencesは追加の意味解析を省略できる |
+| PendingReferencesとImplicitBindingsが空 | この段階で持ち越す名前検査がない | ResolveReferencesは追加の意味解析を省略できる |
 | QueryColumnsがない／空 | 共有マッパーを作る列がない | BuildMethodMappingsの該当スロットはnullのまま |
 | SelectSamplingTripleがnull | 安全なハッシュ用文字位置を選べない | 出力をやめず、列名の直接比較を選ぶ |
 
@@ -2309,6 +2361,7 @@ SQLの字句規則、引数の方向、マッピング方式の選択は、こ�
 | InlineSqlText / InlineSqlLocation | Sql属性の値と構文位置 | inline解析、ファイル併存検査、診断位置 |
 | ReaderBehavior | ReaderBehavior属性 | raw readerのCommandBehavior |
 | PendingReferences | SQL参照のうち保留したもの | ResolveReferencesで確認後に除去 |
+| ImplicitBindings | 引数名を省いた`/*@ Name */`を補った記録 | ResolveReferencesでSDA0511/SDA0512を確認後に除去 |
 
 MethodTypeは「どう実行するか」、SqlSourceは「どうコマンドを準備するか」、ReturnShapeは「どう待ち・どう返すか」。同じenumへまとめると組み合わせごとに分岐が増えるため、出力の責務に合わせて軸を分けている。
 
@@ -2323,16 +2376,18 @@ MethodTypeは「どう実行するか」、SqlSourceは「どうコマンドを�
 | Name / TypeFullName | C#宣言と引数参照 |
 | IsCancellationToken / IsDbConnection / IsDbTransaction | SQL値ではない実行上の役割 |
 | Direction / RefKind | DBパラメータ方向とC#引数の方向を別々に保持 |
-| DbTypeExpression / Size | DB設定のC#式とサイズ |
-| EnumUnderlyingFullName / IsNullableEnum | enumを渡す式の生成 |
-| ProviderParameterTypeFullName / ProviderPropertyName / ProviderValueExpression | 具象プロバイダ型に固有設定を行う三点セット |
-| ConverterTypeFullName / ConverterValueIsNullable / ConverterDbTypeFullName / ConverterClrTypeFullName | TypeHandler呼び出しとnull処理、ジェネリック引数 |
+| Binding | 値を渡すときのDbType式・サイズ・enum基底型・Nullableか・プロバイダ専用型・変換器 |
+| ElementBinding | コレクション型の引数で、INリストの要素に使う同じ形の情報。Output・InputOutputでは作らない |
 | PocoProperties | 元の引数は一つでもDBパラメータが複数になる場合の展開結果 |
 | MemberNames | SQLの`arg.Member`参照を一次検査するための名前集合 |
+| ImplicitNames / ImplicitPathNames / ImplicitStaticMembers | 引数名を省いた`/*@ Name */`を補うための名前の候補 |
+| MemberBindings | 2way SQLの`/*@ arg.Property */`に使うプロパティごとの束縛と、参照されたときに出す診断（[MemberBinding.cs](../Smart.Data.Accessor.Generator/Models/MemberBinding.cs)） |
 
-[PocoBindProperty.cs](../Smart.Data.Accessor.Generator/Models/PocoBindProperty.cs)はPropertyName、ParamName、TypeFullName、Direction、DbTypeExpression、Size、enum情報、HandleName、変換器情報を持つ。Nameが二つあるのは、C#の`args.Total`とDBの`@total_count`を別々に表すためである。
+`Binding`と`ElementBinding`の型は [ValueBindingInfo.cs](../Smart.Data.Accessor.Shared/Helpers/ValueBindingInfo.cs)の`ValueBindingInfo`である。プロバイダ専用型は`ProviderDbTypeInfo`（具象パラメータ型、プロパティ名、値式の三点）、変換器は`ConverterInfo`（変換器、TDb、TClrの完全名）にまとめる。同じファイルに、解決中だけ使う`ValueBindingScope`、`ConverterResolution`、`ValueBindingProblem`もある。Builderの`ColumnBinding`・`ParameterBinding`も同じ`ValueBindingInfo`を持つ。
 
-[OutputBinding.cs](../Smart.Data.Accessor.Generator/Models/OutputBinding.cs)のParameterNameとHandleNameだけなら通常out/ref経路。WritebackTargetとWritebackTypeFullNameがあればPOCOの代入先が直接指定され、ConverterTypeFullNameがあればその値をFromDbで変換する。
+[PocoBindProperty.cs](../Smart.Data.Accessor.Generator/Models/PocoBindProperty.cs)はPropertyName、ParamName、TypeFullName、Direction、Binding、HandleNameを持つ。Nameが二つあるのは、C#の`args.Total`とDBの`@total_count`を別々に表すためである。
+
+[OutputBinding.cs](../Smart.Data.Accessor.Generator/Models/OutputBinding.cs)のParameterNameとHandleNameだけなら通常out/ref経路。WritebackTargetとWritebackTypeFullNameがあればPOCOの代入先が直接指定され、Converterがあればその値をFromDbで変換する。通常out/ref経路の変換器は、元の`ParameterModel.Binding.Converter`から取る。
 
 SQL層にも`NodeEmitter.OutputBinding`という短いrecordがある。こちらは名前とハンドルだけで、`BuildSqlEmitCode`がGenerator全体のOutputBindingへ変換する。異なる層で同名の型を使っているため、namespaceと包含型を確認する。
 
@@ -2363,6 +2418,7 @@ ConverterReadBindingはConverterTypeFullName、DbTypeFullName、DbTypedReaderMet
 
 - [UsingDirective.cs](../Smart.Data.Accessor.Generator/Models/UsingDirective.cs): IsStaticとName。ファイルヘッダー用の値。
 - [PendingReference.cs](../Smart.Data.Accessor.Generator/Models/PendingReference.cs): Textは診断表示、LookupNameは検索する名前、ParameterNameがあれば引数のメンバー検索、TypeFullNameは型の復元、Locationは診断位置。
+- [ImplicitBinding.cs](../Smart.Data.Accessor.Generator/Models/ImplicitBinding.cs): Nameは引数名を省いて書いた名前、Memberは`Name.Member`の形のときの後ろの名前、ParameterNamesは候補の引数名、Locationは診断位置。
 - [RegistrationMethodModel.cs](../Smart.Data.Accessor.Generator/Models/RegistrationMethodModel.cs): 出力先、元シグネチャ、services式、全件／名前空間フィルター、位置、fallback状態。
 
 `Result<T>`、`EquatableArray<T>`、`DiagnosticInfo`、`LocationInfo`はこのフォルダの独自実装ではなく、SourceGenerateHelperパッケージ由来。前二者は計算結果と等価性、後二者はRoslynの生オブジェクトを長く持たずに診断情報を運ぶために使う。
@@ -2376,8 +2432,8 @@ ConverterReadBindingはConverterTypeFullName、DbTypeFullName、DbTypedReaderMet
 | ClassScan / MatchedMethod | 対象クラス、メソッド、属性、既定設定 | 解析中に使うシンボルを持つ |
 | MethodResolver.EntityColumn | プロパティと列・キー属性 | 解析中のIPropertySymbolを持つ |
 | MethodResolution | テーブル、エンティティ有無、値引数、列束縛 | 操作別Modelへ渡す解析結果 |
-| ColumnBinding / ConverterBinding | SQL列と値式、converterの完全名・型名、DbType、flags | 出力に使う値情報 |
-| ParameterBinding | 引数名・型、列名、enum、DbType、サイズ、flags | 出力に使う値情報 |
+| ColumnBinding | 列名、プロパティ名、`ValueBindingInfo`、flags | 出力に使う値情報 |
+| ParameterBinding | 引数名・型、列名（キーと組ならキー列の名前）、`ValueBindingInfo`、flags | 出力に使う値情報 |
 | StandardClassModel | クラス情報、操作別Model列、診断 | 増分出力へ渡すModel |
 | StandardMethodModel派生 | 共通情報に操作固有の列・実体引数等を追加 | 実際のSQL出力を駆動する |
 
@@ -2416,14 +2472,12 @@ SnakeCaseは小文字／数字から大文字への境界、大文字列の末�
 
 | メソッド | 呼び出し関係と意味 |
 | --- | --- |
-| [ResolveProfile](../Smart.Data.Accessor.Shared/Helpers/MappingAttributeHelper.cs#L15) | ExecuteConfigからprofile型を得る |
-| [BuildTypeMapLookup](../Smart.Data.Accessor.Shared/Helpers/MappingAttributeHelper.cs#L29) → [CollectTypeMaps](../Smart.Data.Accessor.Shared/Helpers/MappingAttributeHelper.cs#L42) | class→profileの順で型キーとDbType/Sizeを収集する |
-| [FindUndefinedTypeMaps](../Smart.Data.Accessor.Shared/Helpers/MappingAttributeHelper.cs#L73) → [CollectUndefinedTypeMaps](../Smart.Data.Accessor.Shared/Helpers/MappingAttributeHelper.cs#L84) | 採用しなかった無効値を診断材料として拾う |
-| [FindUndefinedDbType](../Smart.Data.Accessor.Shared/Helpers/MappingAttributeHelper.cs#L97) | プロパティ等のDbType無効値を探す |
-| [TryGetTypeMap](../Smart.Data.Accessor.Shared/Helpers/MappingAttributeHelper.cs#L111) | Nullableを外した型名で既定値を引く |
-| [ResolvePropertyDbType](../Smart.Data.Accessor.Shared/Helpers/MappingAttributeHelper.cs#L117) / [ResolveParameterDbType](../Smart.Data.Accessor.Shared/Helpers/MappingAttributeHelper.cs#L119) → [ResolveDbType](../Smart.Data.Accessor.Shared/Helpers/MappingAttributeHelper.cs#L121) | 非ジェネリックDbType属性をC#式に変える |
+| [ResolveProfile](../Smart.Data.Accessor.Shared/Helpers/MappingAttributeHelper.cs#L12) | ExecuteConfigからprofile型を得る |
+| [BuildTypeMapLookup](../Smart.Data.Accessor.Shared/Helpers/MappingAttributeHelper.cs#L26) → [CollectTypeMaps](../Smart.Data.Accessor.Shared/Helpers/MappingAttributeHelper.cs#L39) | class→profileの順で型キーとDbType/Sizeを収集する |
+| [FindUndefinedTypeMaps](../Smart.Data.Accessor.Shared/Helpers/MappingAttributeHelper.cs#L70) → [CollectUndefinedTypeMaps](../Smart.Data.Accessor.Shared/Helpers/MappingAttributeHelper.cs#L81) | 採用しなかった無効値を診断材料として拾う |
+| [TryGetTypeMap](../Smart.Data.Accessor.Shared/Helpers/MappingAttributeHelper.cs#L94) | Nullableを外した型名で既定値を引く。`ValueBindingResolver.Resolve`とBuilderのSDA1007の判定が使う |
 
-ここで型名文字列を辞書キーにするのは、解決後の情報を使いやすくするため。優先順位は収集順と先勝ちで表現される。どのModelにこのlookupを適用するかは呼び出し側で決めるため、lookupが存在するだけで全経路へ適用済みとは限らない。
+ここで型名文字列を辞書キーにするのは、解決後の情報を使いやすくするため。優先順位は収集順と先勝ちで表現される。既定値を適用するのは`ValueBindingResolver.Resolve`で、DbType・プロバイダ専用型・変換器のどれもないときだけTypeMapのDbTypeを使い、`[SqlSize]`がなければTypeMapのSizeも使う。引数、POCOのプロパティ、`引数.プロパティ`、Builderの列と値引数のどれも、値を渡すときはこの経路を通る。
 
 <a id="reference-section-7-4"></a>
 
@@ -2439,7 +2493,7 @@ SnakeCaseは小文字／数字から大文字への境界、大文字列の末�
 | [ClrMatchesValueType](../Smart.Data.Accessor.Shared/Helpers/ConverterScopeHelper.cs#L91) | 型シンボルの等価性で比較 |
 | [HasCallableConversionMethods](../Smart.Data.Accessor.Shared/Helpers/ConverterScopeHelper.cs#L94) → [HasCallableStatic](../Smart.Data.Accessor.Shared/Helpers/ConverterScopeHelper.cs#L97) | public staticの通常メソッドFromDb/ToDbの存在確認 |
 
-スコープの順序と診断の作成はConverterResolver／MappingResolver側にあり、このクラスは属性読み取り・型比較の共通部品に留めている。
+スコープの順序は`ValueBindingResolver.ResolveConverter`に、診断の作成はコアの`ValueBindingDiagnostics`とBuilderの`MethodResolver.ToDiagnostic`にあり、このクラスは属性読み取り・型比較の共通部品に留めている。
 
 <a id="reference-section-8"></a>
 
@@ -2451,12 +2505,15 @@ SnakeCaseは小文字／数字から大文字への境界、大文字列の末�
 | --- | --- |
 | [AddInParameterConverter](../Smart.Data.Accessor.Shared/Helpers/CodeExpressionHelper.cs#L12) | `AddInParameter<Converter,TDb,TClr>`というメソッド名 |
 | [EnumCastValue](../Smart.Data.Accessor.Shared/Helpers/CodeExpressionHelper.cs#L15) | enum基底型へのキャスト、nullableならHasValueガード |
-| [DbTypeSizeArgs](../Smart.Data.Accessor.Shared/Helpers/CodeExpressionHelper.cs#L20) | DbType/Sizeの末尾引数。DbTypeなしなら空文字列 |
-| [StringLiteral](../Smart.Data.Accessor.Shared/Helpers/CodeExpressionHelper.cs#L31) | 引用符付きのC#文字列リテラル |
+| [DbTypeSizeArgs](../Smart.Data.Accessor.Shared/Helpers/CodeExpressionHelper.cs#L20) | DbType/Sizeの末尾引数。DbTypeなしならSizeだけを`size:`で渡す |
+| [SizeArg](../Smart.Data.Accessor.Shared/Helpers/CodeExpressionHelper.cs#L31) | `, size: N`という名前付き引数。Sizeなしなら空文字列 |
+| [InParameter](../Smart.Data.Accessor.Shared/Helpers/CodeExpressionHelper.cs#L34) | `ValueBindingInfo`からInputの`AddInParameter`呼び出しを1行で作る |
+| [ConvertedValue](../Smart.Data.Accessor.Shared/Helpers/CodeExpressionHelper.cs#L47) | ToDb（nullableならHasValueガード）かenumキャストを通した値式 |
+| [StringLiteral](../Smart.Data.Accessor.Shared/Helpers/CodeExpressionHelper.cs#L60) | 引用符付きのC#文字列リテラル |
 
 StringLiteralはSQLのエスケープではない。SQLや列名をC#のソースへ埋め込めるように、バックスラッシュ、二重引用符、改行、タブ、制御文字、Unicodeの行終端文字などを表現し直す。実行時に得られる文字列値は保持する。
 
-DbTypeSizeArgsはDbType式がnullならSizeだけを出力しない。プロバイダ専用型経路で`size:`を付けるコードは、呼び出し側が別に組み立てる。この違いは「SizeがModelにあるのに出力されない」経路を読む際に必要になる。
+InParameterは、変換器があれば`AddInParameter<TConverter,TDb,TClr>`、なければ`AddInParameter`を選び、enumなら`EnumCastValue`で値を包む。プロバイダ専用型があればDbTypeを渡さず、`SizeArg`だけを付けて戻り値を具象型へキャストし、専用プロパティを設定する。なければ`DbTypeSizeArgs`でDbTypeとSizeを付ける。DbTypeなしでSizeだけを渡すときに名前付き引数を使うのは、`AddInParameter`のDbType引数を飛ばすためである。
 
 <a id="reference-section-9"></a>
 
@@ -2490,8 +2547,8 @@ Assembly.csのIndexは後ろからの位置を反転値で保持し、GetOffset�
 | --- | --- | --- |
 | SDA00xx | クラス・設定・Inject | BuildClassResult / BuildAccessorModel / SelectOption |
 | SDA01xx | メソッド構造とソース競合 | BuildAccessorModel |
-| SDA02xx | パラメータの型・方向 | 引数解析と方向検査 |
-| SDA03xx | 戻り値・列・変換器 | ClassifyReturn周辺 / BuildColumnInfos / ConverterResolver |
+| SDA02xx | パラメータの型・方向 | 引数解析と方向検査 / ValueBindingDiagnostics |
+| SDA03xx | 戻り値・列・変換器 | ClassifyReturn周辺 / BuildColumnInfos / ValueBindingResolver・ValueBindingDiagnostics |
 | SDA04xx | SQLファイルの解決 | CompleteModel |
 | SDA05xx | SQL解析と参照 | BuildSqlEmitCode / ResolveReferences |
 | SDA06xx | 登録メソッド | RegistrationModelBuilder / EmitRegistrationMethod |
@@ -2514,6 +2571,7 @@ Assembly.csのIndexは後ろからの位置を反転値で保持し、GetOffset�
 | 登録の宣言と出力 | [RegistrationGeneratedCodeTests](../Smart.Data.Accessor.Generator.Tests/RegistrationGeneratedCodeTests.cs) |
 | キャッシュ境界 | [PipelineCacheTests](../Smart.Data.Accessor.Generator.Tests/PipelineCacheTests.cs) |
 | 名前・型変換 | [NamingGeneratedCodeTests](../Smart.Data.Accessor.Generator.Tests/NamingGeneratedCodeTests.cs)、[UnsignedEnumGeneratedCodeTests](../Smart.Data.Accessor.Generator.Tests/UnsignedEnumGeneratedCodeTests.cs) |
+| 値の束縛 | [ValueBindingGeneratedCodeTests](../Smart.Data.Accessor.Generator.Tests/ValueBindingGeneratedCodeTests.cs)、[TypeMapGeneratedCodeTests](../Smart.Data.Accessor.Generator.Tests/TypeMapGeneratedCodeTests.cs)、[MemberBindingGeneratedCodeTests](../Smart.Data.Accessor.Generator.Tests/MemberBindingGeneratedCodeTests.cs) |
 | 標準Builder | [AnsiQueryBuilderTests](../Smart.Data.Accessor.Generator.Tests/AnsiQueryBuilderTests.cs)、[BuilderScopeGeneratedCodeTests](../Smart.Data.Accessor.Generator.Tests/BuilderScopeGeneratedCodeTests.cs) |
 | 実際のDB呼び出し形 | [DynamicSqlTests](../Smart.Data.Accessor.Tests/DynamicSqlTests.cs)、[ColumnMappingTests](../Smart.Data.Accessor.Tests/ColumnMappingTests.cs)、[BuilderTests](../Smart.Data.Accessor.Tests/BuilderTests.cs) |
 
@@ -2578,7 +2636,7 @@ SQLファイル一つにつきクラスModel一つを作る方式ではない。
 
 ### 3. BuildAccessorModelで、値を処理する方法を決める
 
-横に開く: [BuildAccessorModel](../Smart.Data.Accessor.Generator/AccessorModelBuilder.cs#L323)、[ClassifyReturn](../Smart.Data.Accessor.Generator/AccessorModelBuilder.cs#L1544)。
+横に開く: [BuildAccessorModel](../Smart.Data.Accessor.Generator/AccessorModelBuilder.cs#L321)、[ClassifyReturn](../Smart.Data.Accessor.Generator/AccessorModelBuilder.cs#L1591)。
 
 <a id="walkthrough-section-3-1"></a>
 
@@ -2590,7 +2648,7 @@ SQLファイル一つにつきクラスModel一つを作る方式ではない。
 | builder / procedureName / isDirectSql / inlineSql | null / null / false / null | ファイルから2way SQLを取得する |
 | 引数con | IsDbConnection=true、RefKind=None | 接続として使う |
 | 引数id | TypeFullName=`int?`、Direction=Input、RefKind=None | SQLが参照したときに入力値としてバインドする |
-| idのDbTypeExpression / Size / ConverterTypeFullName | いずれもnull | 通常のAddInParameterを使う |
+| idのBinding | DbType・サイズ・enum・プロバイダ専用型・変換器はなく、IsNullable=true | 通常のAddInParameterを使う |
 | methodMarker | 既定の`@` | DB側のmarker名の先頭 |
 
 ParameterModelは二つ作るが、DbParameterを二つ作るという意味ではない。conは構造引数であり、SQLにはidだけがParameterNodeとして現れる。
@@ -2633,7 +2691,7 @@ MethodModel
 
 ### 4. CompleteModelで本文とメソッドを結び付ける
 
-横に開く: [CompleteModel](../Smart.Data.Accessor.Generator/AccessorModelBuilder.cs#L147)。
+横に開く: [CompleteModel](../Smart.Data.Accessor.Generator/AccessorModelBuilder.cs#L143)。
 
 ```text
 sqlMap
@@ -2654,7 +2712,7 @@ ownedKeys
     hasOwnSqlFile = true
 ```
 
-ファイル名衝突はなく、inline/DirectSql/Builder/Procedureの分岐にも入らない。TryGetValueが本文を返し、空の`pendingReferences`リストとともにBuildSqlEmitCodeへ渡す。
+ファイル名衝突はなく、inline/DirectSql/Builder/Procedureの分岐にも入らない。TryGetValueが本文を返し、空の`pendingReferences`・`implicitBindings`リストとともにBuildSqlEmitCodeへ渡す。
 
 `ownedKeys`はSQL集合の全キーではなく、このクラスのメソッドが完全一致で所有するキーである。今回Async省略のフォールバックは使わないが、名前が似た別メソッドのファイルを扱う際にこの区別が効く。
 
@@ -2662,7 +2720,7 @@ ownedKeys
 
 ### 5. SQLをノードとコード片へ変える
 
-横に開く: [BuildSqlEmitCode](../Smart.Data.Accessor.Generator/AccessorModelBuilder.cs#L2424) → [NodeBuilder.Build](../Smart.Data.Accessor.Generator/Sql/Nodes/NodeBuilder.cs#L120) → [NodeEmitter.Emit](../Smart.Data.Accessor.Generator/Sql/NodeEmitter.cs#L102)。
+横に開く: [BuildSqlEmitCode](../Smart.Data.Accessor.Generator/AccessorModelBuilder.cs#L2397) → [NodeBuilder.Build](../Smart.Data.Accessor.Generator/Sql/Nodes/NodeBuilder.cs#L120) → [NodeEmitter.Emit](../Smart.Data.Accessor.Generator/Sql/NodeEmitter.cs#L82)。
 
 <a id="walkthrough-section-5-1"></a>
 
@@ -2688,7 +2746,7 @@ CheckBraceBalanceではCodeNodeの開きと閉じが釣り合う。UsingNodeと�
 
 BuildSqlEmitCodeの`known`には`con`、`id`、`@con`、`@id`が入り、`paramMap`にはcon/idのParameterModelが入る。CancellationTokenだけを除外するため、knownにconがあること自体は異常ではない。
 
-idの属性lookupは、明示DbType・Size・変換器等がなく通常Inputなのでnullを返す。このnullは「未知の引数」ではなく「特別なバインド設定が不要」。名前の既知判定はknownで別に済ませている。
+idの属性lookupは、`paramMap`にidがあるので、空の`Binding`、Direction=Input、出力ハンドルなしの`ParameterAttributes`を返す。lookupがnullを返すのは`paramMap`にない名前だけである。名前の既知判定はknownで別に済ませている。
 
 <a id="walkthrough-section-5-3"></a>
 
@@ -2727,10 +2785,11 @@ BuildSqlEmitCodeからCompleteModelへ
     outputBindings   = []
     methodUsings     = []
     pendingReferences= []
+    implicitBindings = []
 
 method with { ... } をkeptMethodsへ追加
     → completedModel.Methodsへ置換
-    → ResolveReferencesは保留参照がないのでそのまま返す
+    → ResolveReferencesは保留参照も暗黙の束縛もないのでそのまま返す
 ```
 
 ここでのcodeはSQL文ではない。次のEmitMethodの中へ挿入され、アプリ実行時にSQLを組み立てるC#である。
@@ -2739,7 +2798,7 @@ method with { ... } をkeptMethodsへ追加
 
 ### 6. 一つのマッパーと、三つのメソッド本体を出す
 
-横に開く: [BuildMethodMappings](../Smart.Data.Accessor.Generator/AccessorSourceBuilder.cs#L178)、[EmitMethod](../Smart.Data.Accessor.Generator/AccessorSourceBuilder.cs#L406)。
+横に開く: [BuildMethodMappings](../Smart.Data.Accessor.Generator/AccessorSourceBuilder.cs#L142)、[EmitMethod](../Smart.Data.Accessor.Generator/AccessorSourceBuilder.cs#L375)。
 
 <a id="walkthrough-section-6-1"></a>
 
@@ -2843,7 +2902,7 @@ INリストのnull／空入力はランタイムのAddInParametersで`(NULL)`に
 [全体目次へ](#contents)
 
 
-この索引は、Generator本体とリンクされるSharedソースの定義位置、直接の呼び出し元・先、解説章を対応付ける。呼び出し関係はコミット`6c53e9d`で解析し、行番号は`7aa22c6`に合わせている。
+この索引は、Generator本体とリンクされるSharedソースの定義位置、直接の呼び出し元・先、解説章を対応付ける。呼び出し関係と行番号は、冒頭に記したソースで解析している。
 
 ### 索引の範囲と読み方
 
@@ -2856,7 +2915,7 @@ INリストのnull／空入力はランタイムのAddInParametersで`(NULL)`に
 
 Source Generatorの入口、デリゲートによる結合、生成される呼び出しを含む全体関係は、[パイプライン](#pipeline)、[SQL解析](#sql)、[コード出力](#emission)、[Builder](#builders)の図を併用する。
 
-対象はGenerator内161件、Shared内58件、合計219件の明示宣言。
+対象はGenerator内166件、Shared内63件、合計229件の明示宣言。
 
 ### Smart.Data.Accessor.Generator/AccessorModelBuilder.cs
 
@@ -2864,50 +2923,57 @@ Source Generatorの入口、デリゲートによる結合、生成される呼�
 
 | 定義と行 | 直接の呼び出し元 | 直接の呼び出し先 | 解説 |
 | --- | --- | --- | --- |
-| [AccessorModelBuilder.BuildClassResult](../Smart.Data.Accessor.Generator/AccessorModelBuilder.cs#L60)<br>L60–L92 | [DataAccessorGenerator.Initialize](../Smart.Data.Accessor.Generator/DataAccessorGenerator.cs#L26) | [AccessorModelBuilder.BuildAccessorModel](../Smart.Data.Accessor.Generator/AccessorModelBuilder.cs#L323) | [詳細2 §1](#model-section-1) |
-| [AccessorModelBuilder.BuildSqlMap](../Smart.Data.Accessor.Generator/AccessorModelBuilder.cs#L94)<br>L94–L113 | [AccessorModelBuilder.CompleteModel](../Smart.Data.Accessor.Generator/AccessorModelBuilder.cs#L147) | — | [詳細3 §2](#sql-section-2) |
-| [AccessorModelBuilder.MakeSqlKey](../Smart.Data.Accessor.Generator/AccessorModelBuilder.cs#L115)<br>L115–L116 | [AccessorModelBuilder.ResolveSqlKey](../Smart.Data.Accessor.Generator/AccessorModelBuilder.cs#L118)<br>[AccessorModelBuilder.CompleteModel](../Smart.Data.Accessor.Generator/AccessorModelBuilder.cs#L147) | — | [詳細3 §2](#sql-section-2) |
-| [AccessorModelBuilder.ResolveSqlKey](../Smart.Data.Accessor.Generator/AccessorModelBuilder.cs#L118)<br>L118–L145 | [AccessorModelBuilder.CompleteModel](../Smart.Data.Accessor.Generator/AccessorModelBuilder.cs#L147) | [AccessorModelBuilder.MakeSqlKey](../Smart.Data.Accessor.Generator/AccessorModelBuilder.cs#L115) | [詳細3 §2](#sql-section-2) |
-| [AccessorModelBuilder.CompleteModel](../Smart.Data.Accessor.Generator/AccessorModelBuilder.cs#L147)<br>L147–L285 | [DataAccessorGenerator.Initialize](../Smart.Data.Accessor.Generator/DataAccessorGenerator.cs#L26) | [AccessorModelBuilder.BuildSqlMap](../Smart.Data.Accessor.Generator/AccessorModelBuilder.cs#L94)<br>[AccessorModelBuilder.MakeSqlKey](../Smart.Data.Accessor.Generator/AccessorModelBuilder.cs#L115)<br>[AccessorModelBuilder.ResolveSqlKey](../Smart.Data.Accessor.Generator/AccessorModelBuilder.cs#L118)<br>[AccessorModelBuilder.BuildSqlEmitCode](../Smart.Data.Accessor.Generator/AccessorModelBuilder.cs#L2424)<br>[StringHelper.ContainsWholeWordIdentifier](../Smart.Data.Accessor.Generator/Helpers/StringHelper.cs#L16) | [詳細3 §2](#sql-section-2) |
-| [AccessorModelBuilder.ResolveBindMarker](../Smart.Data.Accessor.Generator/AccessorModelBuilder.cs#L287)<br>L287–L299 | [AccessorModelBuilder.BuildAccessorModel](../Smart.Data.Accessor.Generator/AccessorModelBuilder.cs#L323) | — | [詳細2 §3](#model-section-3) |
-| [AccessorModelBuilder.ReportInvalidNamingValue](../Smart.Data.Accessor.Generator/AccessorModelBuilder.cs#L301)<br>L301–L312 | [AccessorModelBuilder.BuildAccessorModel](../Smart.Data.Accessor.Generator/AccessorModelBuilder.cs#L323) | [NamingAttributeHelper.FindInvalid](../Smart.Data.Accessor.Shared/Helpers/NamingAttributeHelper.cs#L27) | [詳細2 §3](#model-section-3) |
-| [AccessorModelBuilder.ReportUndefinedEnumValue](../Smart.Data.Accessor.Generator/AccessorModelBuilder.cs#L314)<br>L314–L321 | [AccessorModelBuilder.BuildAccessorModel](../Smart.Data.Accessor.Generator/AccessorModelBuilder.cs#L323)<br>[AccessorModelBuilder.BuildPocoProperties](../Smart.Data.Accessor.Generator/AccessorModelBuilder.cs#L2225) | [EnumValueHelper.ToText](../Smart.Data.Accessor.Shared/Helpers/EnumValueHelper.cs#L44) | [詳細2 §3](#model-section-3) |
-| [AccessorModelBuilder.BuildAccessorModel](../Smart.Data.Accessor.Generator/AccessorModelBuilder.cs#L323)<br>L323–L1314 | [AccessorModelBuilder.BuildClassResult](../Smart.Data.Accessor.Generator/AccessorModelBuilder.cs#L60) | [AccessorModelBuilder.ResolveBindMarker](../Smart.Data.Accessor.Generator/AccessorModelBuilder.cs#L287)<br>[AccessorModelBuilder.ReportInvalidNamingValue](../Smart.Data.Accessor.Generator/AccessorModelBuilder.cs#L301)<br>[AccessorModelBuilder.ReportUndefinedEnumValue](../Smart.Data.Accessor.Generator/AccessorModelBuilder.cs#L314)<br>[AccessorModelBuilder.GetImplementationSignature](../Smart.Data.Accessor.Generator/AccessorModelBuilder.cs#L1327)<br>[AccessorModelBuilder.CollectMemberNames](../Smart.Data.Accessor.Generator/AccessorModelBuilder.cs#L1332)<br>[AccessorModelBuilder.IsValidExecuteReturn](../Smart.Data.Accessor.Generator/AccessorModelBuilder.cs#L1434)<br>[AccessorModelBuilder.HasUserDeclaredFieldOrProperty](../Smart.Data.Accessor.Generator/AccessorModelBuilder.cs#L1445)<br>[AccessorModelBuilder.IsLikelyResolvableInjectType](../Smart.Data.Accessor.Generator/AccessorModelBuilder.cs#L1461)<br>[AccessorModelBuilder.TryGetProviderDbTypeMapping](../Smart.Data.Accessor.Generator/AccessorModelBuilder.cs#L1496)<br>[AccessorModelBuilder.ClassifyReturn](../Smart.Data.Accessor.Generator/AccessorModelBuilder.cs#L1544)<br>[AccessorModelBuilder.BuildColumnInfos](../Smart.Data.Accessor.Generator/AccessorModelBuilder.cs#L1733)<br>[AccessorModelBuilder.CreateSqlOffsetLocationFactory](../Smart.Data.Accessor.Generator/AccessorModelBuilder.cs#L1884)<br>[AccessorModelBuilder.IsPocoParameter](../Smart.Data.Accessor.Generator/AccessorModelBuilder.cs#L2163)<br>[AccessorModelBuilder.InferDbTypeExpression](../Smart.Data.Accessor.Generator/AccessorModelBuilder.cs#L2188)<br>[AccessorModelBuilder.BuildPocoProperties](../Smart.Data.Accessor.Generator/AccessorModelBuilder.cs#L2225)<br>[AccessorModelBuilder.PocoOutputBindings](../Smart.Data.Accessor.Generator/AccessorModelBuilder.cs#L2346)<br>[AccessorModelBuilder.HasDataMethodAttribute](../Smart.Data.Accessor.Generator/AccessorModelBuilder.cs#L2360)<br>[AccessorModelBuilder.IsQueryBuilderAttribute](../Smart.Data.Accessor.Generator/AccessorModelBuilder.cs#L2398)<br>[AccessorModelBuilder.IsAsyncShape](../Smart.Data.Accessor.Generator/AccessorModelBuilder.cs#L2412)<br>[AccessorModelBuilder.IsReaderShape](../Smart.Data.Accessor.Generator/AccessorModelBuilder.cs#L2417)<br>[AccessorModelBuilder.BuildSqlEmitCode](../Smart.Data.Accessor.Generator/AccessorModelBuilder.cs#L2424)<br>[ConverterResolver.Resolve](../Smart.Data.Accessor.Generator/ConverterResolver.cs#L21)<br>[EnumValueHelper.IsDefined](../Smart.Data.Accessor.Shared/Helpers/EnumValueHelper.cs#L9)<br>[MappingAttributeHelper.ResolveProfile](../Smart.Data.Accessor.Shared/Helpers/MappingAttributeHelper.cs#L15)<br>[MappingAttributeHelper.BuildTypeMapLookup](../Smart.Data.Accessor.Shared/Helpers/MappingAttributeHelper.cs#L29)<br>[MappingAttributeHelper.FindUndefinedTypeMaps](../Smart.Data.Accessor.Shared/Helpers/MappingAttributeHelper.cs#L73)<br>[MappingAttributeHelper.TryGetTypeMap](../Smart.Data.Accessor.Shared/Helpers/MappingAttributeHelper.cs#L111)<br>[NamingAttributeHelper.Resolve](../Smart.Data.Accessor.Shared/Helpers/NamingAttributeHelper.cs#L13) | [詳細2 §2](#model-section-2) |
-| [AccessorModelBuilder.IsWritable](../Smart.Data.Accessor.Generator/AccessorModelBuilder.cs#L1316)<br>L1316–L1322 | [AccessorModelBuilder.BuildColumnInfos](../Smart.Data.Accessor.Generator/AccessorModelBuilder.cs#L1733) | — | [詳細2 §7.1](#model-section-7-1) |
-| [AccessorModelBuilder.IsObsoleteError](../Smart.Data.Accessor.Generator/AccessorModelBuilder.cs#L1324)<br>L1324–L1325 | [AccessorModelBuilder.BuildColumnInfos](../Smart.Data.Accessor.Generator/AccessorModelBuilder.cs#L1733)<br>[AccessorModelBuilder.BuildPocoProperties](../Smart.Data.Accessor.Generator/AccessorModelBuilder.cs#L2225) | — | [詳細2 §7.1](#model-section-7-1) |
-| [AccessorModelBuilder.GetImplementationSignature](../Smart.Data.Accessor.Generator/AccessorModelBuilder.cs#L1327)<br>L1327–L1330 | [AccessorModelBuilder.BuildAccessorModel](../Smart.Data.Accessor.Generator/AccessorModelBuilder.cs#L323) | — | [詳細2 §11](#model-section-11) |
-| [AccessorModelBuilder.CollectMemberNames](../Smart.Data.Accessor.Generator/AccessorModelBuilder.cs#L1332)<br>L1332–L1348 | [AccessorModelBuilder.BuildAccessorModel](../Smart.Data.Accessor.Generator/AccessorModelBuilder.cs#L323) | [AccessorModelBuilder.AddMemberNames](../Smart.Data.Accessor.Generator/AccessorModelBuilder.cs#L1350) | [詳細2 §5.2](#model-section-5-2) |
-| [AccessorModelBuilder.AddMemberNames](../Smart.Data.Accessor.Generator/AccessorModelBuilder.cs#L1350)<br>L1350–L1360 | [AccessorModelBuilder.CollectMemberNames](../Smart.Data.Accessor.Generator/AccessorModelBuilder.cs#L1332) | — | [詳細2 §5.2](#model-section-5-2) |
-| [AccessorModelBuilder.ResolveReferences](../Smart.Data.Accessor.Generator/AccessorModelBuilder.cs#L1362)<br>L1362–L1407 | [DataAccessorGenerator.Initialize](../Smart.Data.Accessor.Generator/DataAccessorGenerator.cs#L26) | [AccessorModelBuilder.IsResolvable](../Smart.Data.Accessor.Generator/AccessorModelBuilder.cs#L1409) | [詳細3 §7](#sql-section-7) |
-| [AccessorModelBuilder.IsResolvable](../Smart.Data.Accessor.Generator/AccessorModelBuilder.cs#L1409)<br>L1409–L1432 | [AccessorModelBuilder.ResolveReferences](../Smart.Data.Accessor.Generator/AccessorModelBuilder.cs#L1362) | — | [詳細3 §7](#sql-section-7) |
-| [AccessorModelBuilder.IsValidExecuteReturn](../Smart.Data.Accessor.Generator/AccessorModelBuilder.cs#L1434)<br>L1434–L1443 | [AccessorModelBuilder.BuildAccessorModel](../Smart.Data.Accessor.Generator/AccessorModelBuilder.cs#L323) | — | [詳細2 §6](#model-section-6) |
-| [AccessorModelBuilder.HasUserDeclaredFieldOrProperty](../Smart.Data.Accessor.Generator/AccessorModelBuilder.cs#L1445)<br>L1445–L1459 | [AccessorModelBuilder.BuildAccessorModel](../Smart.Data.Accessor.Generator/AccessorModelBuilder.cs#L323) | — | [詳細2 §11](#model-section-11) |
-| [AccessorModelBuilder.IsLikelyResolvableInjectType](../Smart.Data.Accessor.Generator/AccessorModelBuilder.cs#L1461)<br>L1461–L1474 | [AccessorModelBuilder.BuildAccessorModel](../Smart.Data.Accessor.Generator/AccessorModelBuilder.cs#L323) | — | [詳細2 §11](#model-section-11) |
-| [AccessorModelBuilder.IsReaderType](../Smart.Data.Accessor.Generator/AccessorModelBuilder.cs#L1476)<br>L1476–L1494 | [AccessorModelBuilder.ClassifyReturn](../Smart.Data.Accessor.Generator/AccessorModelBuilder.cs#L1544) | — | [詳細2 §6](#model-section-6) |
-| [AccessorModelBuilder.TryGetProviderDbTypeMapping](../Smart.Data.Accessor.Generator/AccessorModelBuilder.cs#L1496)<br>L1496–L1542 | [AccessorModelBuilder.BuildAccessorModel](../Smart.Data.Accessor.Generator/AccessorModelBuilder.cs#L323) | — | [詳細2 §5.1](#model-section-5-1) |
-| [AccessorModelBuilder.ClassifyReturn](../Smart.Data.Accessor.Generator/AccessorModelBuilder.cs#L1544)<br>L1544–L1673 | [AccessorModelBuilder.BuildAccessorModel](../Smart.Data.Accessor.Generator/AccessorModelBuilder.cs#L323) | [AccessorModelBuilder.IsReaderType](../Smart.Data.Accessor.Generator/AccessorModelBuilder.cs#L1476)<br>[AccessorModelBuilder.IsDisallowedReturnType](../Smart.Data.Accessor.Generator/AccessorModelBuilder.cs#L1677)<br>[AccessorModelBuilder.IsListLike](../Smart.Data.Accessor.Generator/AccessorModelBuilder.cs#L1708) | [詳細2 §6](#model-section-6) |
-| [AccessorModelBuilder.IsDisallowedReturnType](../Smart.Data.Accessor.Generator/AccessorModelBuilder.cs#L1677)<br>L1677–L1706 | [AccessorModelBuilder.ClassifyReturn](../Smart.Data.Accessor.Generator/AccessorModelBuilder.cs#L1544) | — | [詳細2 §6](#model-section-6) |
-| [AccessorModelBuilder.IsListLike](../Smart.Data.Accessor.Generator/AccessorModelBuilder.cs#L1708)<br>L1708–L1731 | [AccessorModelBuilder.ClassifyReturn](../Smart.Data.Accessor.Generator/AccessorModelBuilder.cs#L1544) | — | [詳細2 §6](#model-section-6) |
-| [AccessorModelBuilder.BuildColumnInfos](../Smart.Data.Accessor.Generator/AccessorModelBuilder.cs#L1733)<br>L1733–L1882 | [AccessorModelBuilder.BuildAccessorModel](../Smart.Data.Accessor.Generator/AccessorModelBuilder.cs#L323) | [AccessorModelBuilder.IsWritable](../Smart.Data.Accessor.Generator/AccessorModelBuilder.cs#L1316)<br>[AccessorModelBuilder.IsObsoleteError](../Smart.Data.Accessor.Generator/AccessorModelBuilder.cs#L1324)<br>[AccessorModelBuilder.ResolveConverterBinding（local）](../Smart.Data.Accessor.Generator/AccessorModelBuilder.cs#L1747)<br>[AccessorModelBuilder.CheckNonNullableDbNull（local）](../Smart.Data.Accessor.Generator/AccessorModelBuilder.cs#L1761)<br>[AccessorModelBuilder.BuildUnmappedRequiredColumn](../Smart.Data.Accessor.Generator/AccessorModelBuilder.cs#L2085)<br>[AccessorModelBuilder.ClassifyColumnType](../Smart.Data.Accessor.Generator/AccessorModelBuilder.cs#L2095)<br>[AccessorSymbolExtensions.TryGetRecordPrimaryConstructor](../Smart.Data.Accessor.Generator/Helpers/AccessorSymbolExtensions.cs#L11)<br>[ColumnAttributeHelper.Read](../Smart.Data.Accessor.Shared/Helpers/ColumnAttributeHelper.cs#L14)<br>[EntityPropertyHelper.GetInstanceProperties](../Smart.Data.Accessor.Shared/Helpers/EntityPropertyHelper.cs#L7) | [詳細2 §7](#model-section-7) |
-| [AccessorModelBuilder.ResolveConverterBinding（local）](../Smart.Data.Accessor.Generator/AccessorModelBuilder.cs#L1747)<br>L1747–L1759 | [AccessorModelBuilder.BuildColumnInfos](../Smart.Data.Accessor.Generator/AccessorModelBuilder.cs#L1733) | [AccessorModelBuilder.ClassifyColumnType](../Smart.Data.Accessor.Generator/AccessorModelBuilder.cs#L2095)<br>[ConverterResolver.Resolve](../Smart.Data.Accessor.Generator/ConverterResolver.cs#L21) | [詳細2 §7.1](#model-section-7-1) |
-| [AccessorModelBuilder.CheckNonNullableDbNull（local）](../Smart.Data.Accessor.Generator/AccessorModelBuilder.cs#L1761)<br>L1761–L1774 | [AccessorModelBuilder.BuildColumnInfos](../Smart.Data.Accessor.Generator/AccessorModelBuilder.cs#L1733) | — | [詳細2 §7.1](#model-section-7-1) |
-| [AccessorModelBuilder.CreateSqlOffsetLocationFactory](../Smart.Data.Accessor.Generator/AccessorModelBuilder.cs#L1884)<br>L1884–L1910 | [AccessorModelBuilder.BuildAccessorModel](../Smart.Data.Accessor.Generator/AccessorModelBuilder.cs#L323) | [AccessorModelBuilder.TryBuildOffsetMap](../Smart.Data.Accessor.Generator/AccessorModelBuilder.cs#L1912) | [詳細2 §10](#model-section-10) |
-| [AccessorModelBuilder.TryBuildOffsetMap](../Smart.Data.Accessor.Generator/AccessorModelBuilder.cs#L1912)<br>L1912–L2012 | [AccessorModelBuilder.CreateSqlOffsetLocationFactory](../Smart.Data.Accessor.Generator/AccessorModelBuilder.cs#L1884) | [AccessorModelBuilder.TryBuildRawOffsetMap](../Smart.Data.Accessor.Generator/AccessorModelBuilder.cs#L2014) | [詳細2 §10](#model-section-10) |
-| [AccessorModelBuilder.TryBuildRawOffsetMap](../Smart.Data.Accessor.Generator/AccessorModelBuilder.cs#L2014)<br>L2014–L2078 | [AccessorModelBuilder.TryBuildOffsetMap](../Smart.Data.Accessor.Generator/AccessorModelBuilder.cs#L1912) | — | [詳細2 §10](#model-section-10) |
-| [AccessorModelBuilder.BuildUnmappedRequiredColumn](../Smart.Data.Accessor.Generator/AccessorModelBuilder.cs#L2085)<br>L2085–L2093 | [AccessorModelBuilder.BuildColumnInfos](../Smart.Data.Accessor.Generator/AccessorModelBuilder.cs#L1733) | — | [詳細2 §7.1](#model-section-7-1) |
-| [AccessorModelBuilder.ClassifyColumnType](../Smart.Data.Accessor.Generator/AccessorModelBuilder.cs#L2095)<br>L2095–L2161 | [AccessorModelBuilder.BuildColumnInfos](../Smart.Data.Accessor.Generator/AccessorModelBuilder.cs#L1733)<br>[AccessorModelBuilder.ResolveConverterBinding（local）](../Smart.Data.Accessor.Generator/AccessorModelBuilder.cs#L1747) | — | [詳細2 §7.3](#model-section-7-3) |
-| [AccessorModelBuilder.IsPocoParameter](../Smart.Data.Accessor.Generator/AccessorModelBuilder.cs#L2163)<br>L2163–L2186 | [AccessorModelBuilder.BuildAccessorModel](../Smart.Data.Accessor.Generator/AccessorModelBuilder.cs#L323) | [EntityPropertyHelper.GetInstanceProperties](../Smart.Data.Accessor.Shared/Helpers/EntityPropertyHelper.cs#L7) | [詳細2 §9](#model-section-9) |
-| [AccessorModelBuilder.InferDbTypeExpression](../Smart.Data.Accessor.Generator/AccessorModelBuilder.cs#L2188)<br>L2188–L2223 | [AccessorModelBuilder.BuildAccessorModel](../Smart.Data.Accessor.Generator/AccessorModelBuilder.cs#L323)<br>[AccessorModelBuilder.BuildPocoProperties](../Smart.Data.Accessor.Generator/AccessorModelBuilder.cs#L2225) | [ConverterScopeHelper.UnwrapNullable](../Smart.Data.Accessor.Shared/Helpers/ConverterScopeHelper.cs#L83) | [詳細2 §5.1](#model-section-5-1) |
-| [AccessorModelBuilder.BuildPocoProperties](../Smart.Data.Accessor.Generator/AccessorModelBuilder.cs#L2225)<br>L2225–L2342 | [AccessorModelBuilder.BuildAccessorModel](../Smart.Data.Accessor.Generator/AccessorModelBuilder.cs#L323) | [AccessorModelBuilder.ReportUndefinedEnumValue](../Smart.Data.Accessor.Generator/AccessorModelBuilder.cs#L314)<br>[AccessorModelBuilder.IsObsoleteError](../Smart.Data.Accessor.Generator/AccessorModelBuilder.cs#L1324)<br>[AccessorModelBuilder.InferDbTypeExpression](../Smart.Data.Accessor.Generator/AccessorModelBuilder.cs#L2188)<br>[ConverterResolver.Resolve](../Smart.Data.Accessor.Generator/ConverterResolver.cs#L21)<br>[EntityPropertyHelper.GetInstanceProperties](../Smart.Data.Accessor.Shared/Helpers/EntityPropertyHelper.cs#L7)<br>[EnumValueHelper.IsDefined](../Smart.Data.Accessor.Shared/Helpers/EnumValueHelper.cs#L9)<br>[NameConverter.Convert](../Smart.Data.Accessor.Shared/Helpers/NameConverter.cs#L16) | [詳細2 §9](#model-section-9) |
-| [AccessorModelBuilder.PocoOutputBindings](../Smart.Data.Accessor.Generator/AccessorModelBuilder.cs#L2346)<br>L2346–L2358 | [AccessorModelBuilder.BuildAccessorModel](../Smart.Data.Accessor.Generator/AccessorModelBuilder.cs#L323) | — | [詳細2 §9](#model-section-9) |
-| [AccessorModelBuilder.HasDataMethodAttribute](../Smart.Data.Accessor.Generator/AccessorModelBuilder.cs#L2360)<br>L2360–L2379 | [AccessorModelBuilder.BuildAccessorModel](../Smart.Data.Accessor.Generator/AccessorModelBuilder.cs#L323) | [AccessorModelBuilder.IsQueryBuilderAttribute](../Smart.Data.Accessor.Generator/AccessorModelBuilder.cs#L2398) | [詳細2 §4](#model-section-4) |
-| [AccessorModelBuilder.ReadIdentifier](../Smart.Data.Accessor.Generator/AccessorModelBuilder.cs#L2381)<br>L2381–L2390 | [AccessorModelBuilder.BuildSqlEmitCode](../Smart.Data.Accessor.Generator/AccessorModelBuilder.cs#L2424) | [AccessorModelBuilder.CountVerbatim](../Smart.Data.Accessor.Generator/AccessorModelBuilder.cs#L2392) | [詳細3 §7](#sql-section-7) |
-| [AccessorModelBuilder.CountVerbatim](../Smart.Data.Accessor.Generator/AccessorModelBuilder.cs#L2392)<br>L2392–L2393 | [AccessorModelBuilder.ReadIdentifier](../Smart.Data.Accessor.Generator/AccessorModelBuilder.cs#L2381)<br>[AccessorModelBuilder.BuildSqlEmitCode](../Smart.Data.Accessor.Generator/AccessorModelBuilder.cs#L2424) | — | [詳細3 §7](#sql-section-7) |
-| [AccessorModelBuilder.TrimVerbatim](../Smart.Data.Accessor.Generator/AccessorModelBuilder.cs#L2395)<br>L2395–L2396 | [AccessorModelBuilder.BuildSqlEmitCode](../Smart.Data.Accessor.Generator/AccessorModelBuilder.cs#L2424) | — | [詳細3 §7](#sql-section-7) |
-| [AccessorModelBuilder.IsQueryBuilderAttribute](../Smart.Data.Accessor.Generator/AccessorModelBuilder.cs#L2398)<br>L2398–L2410 | [AccessorModelBuilder.BuildAccessorModel](../Smart.Data.Accessor.Generator/AccessorModelBuilder.cs#L323)<br>[AccessorModelBuilder.HasDataMethodAttribute](../Smart.Data.Accessor.Generator/AccessorModelBuilder.cs#L2360) | — | [詳細2 §4](#model-section-4) |
-| [AccessorModelBuilder.IsAsyncShape](../Smart.Data.Accessor.Generator/AccessorModelBuilder.cs#L2412)<br>L2412–L2415 | [AccessorModelBuilder.BuildAccessorModel](../Smart.Data.Accessor.Generator/AccessorModelBuilder.cs#L323) | — | [詳細2 §6](#model-section-6) |
-| [AccessorModelBuilder.IsReaderShape](../Smart.Data.Accessor.Generator/AccessorModelBuilder.cs#L2417)<br>L2417–L2418 | [AccessorModelBuilder.BuildAccessorModel](../Smart.Data.Accessor.Generator/AccessorModelBuilder.cs#L323) | — | [詳細2 §6](#model-section-6) |
-| [AccessorModelBuilder.BuildSqlEmitCode](../Smart.Data.Accessor.Generator/AccessorModelBuilder.cs#L2424)<br>L2424–L2640 | [AccessorModelBuilder.CompleteModel](../Smart.Data.Accessor.Generator/AccessorModelBuilder.cs#L147)<br>[AccessorModelBuilder.BuildAccessorModel](../Smart.Data.Accessor.Generator/AccessorModelBuilder.cs#L323) | [AccessorModelBuilder.ReadIdentifier](../Smart.Data.Accessor.Generator/AccessorModelBuilder.cs#L2381)<br>[AccessorModelBuilder.CountVerbatim](../Smart.Data.Accessor.Generator/AccessorModelBuilder.cs#L2392)<br>[AccessorModelBuilder.TrimVerbatim](../Smart.Data.Accessor.Generator/AccessorModelBuilder.cs#L2395)<br>[StringHelper.ExtractRoot](../Smart.Data.Accessor.Generator/Helpers/StringHelper.cs#L9)<br>[NodeEmitter.Emit](../Smart.Data.Accessor.Generator/Sql/NodeEmitter.cs#L102)<br>[NodeBuilder.CheckBraceBalance](../Smart.Data.Accessor.Generator/Sql/Nodes/NodeBuilder.cs#L37)<br>[NodeBuilder.Build](../Smart.Data.Accessor.Generator/Sql/Nodes/NodeBuilder.cs#L120)<br>[SqlTokenizer.Tokenize](../Smart.Data.Accessor.Generator/Sql/SqlTokenizer.cs#L20)<br>[SqlTokenNormalizer.Normalize](../Smart.Data.Accessor.Generator/Sql/SqlTokenNormalizer.cs#L7) | [詳細3 §3](#sql-section-3) |
+| [AccessorModelBuilder.BuildClassResult](../Smart.Data.Accessor.Generator/AccessorModelBuilder.cs#L56)<br>L56–L88 | [DataAccessorGenerator.Initialize](../Smart.Data.Accessor.Generator/DataAccessorGenerator.cs#L26) | [AccessorModelBuilder.BuildAccessorModel](../Smart.Data.Accessor.Generator/AccessorModelBuilder.cs#L321) | [詳細2 §1](#model-section-1) |
+| [AccessorModelBuilder.BuildSqlMap](../Smart.Data.Accessor.Generator/AccessorModelBuilder.cs#L90)<br>L90–L109 | [AccessorModelBuilder.CompleteModel](../Smart.Data.Accessor.Generator/AccessorModelBuilder.cs#L143) | — | [詳細3 §2](#sql-section-2) |
+| [AccessorModelBuilder.MakeSqlKey](../Smart.Data.Accessor.Generator/AccessorModelBuilder.cs#L111)<br>L111–L112 | [AccessorModelBuilder.ResolveSqlKey](../Smart.Data.Accessor.Generator/AccessorModelBuilder.cs#L114)<br>[AccessorModelBuilder.CompleteModel](../Smart.Data.Accessor.Generator/AccessorModelBuilder.cs#L143) | — | [詳細3 §2](#sql-section-2) |
+| [AccessorModelBuilder.ResolveSqlKey](../Smart.Data.Accessor.Generator/AccessorModelBuilder.cs#L114)<br>L114–L141 | [AccessorModelBuilder.CompleteModel](../Smart.Data.Accessor.Generator/AccessorModelBuilder.cs#L143) | [AccessorModelBuilder.MakeSqlKey](../Smart.Data.Accessor.Generator/AccessorModelBuilder.cs#L111) | [詳細3 §2](#sql-section-2) |
+| [AccessorModelBuilder.CompleteModel](../Smart.Data.Accessor.Generator/AccessorModelBuilder.cs#L143)<br>L143–L283 | [DataAccessorGenerator.Initialize](../Smart.Data.Accessor.Generator/DataAccessorGenerator.cs#L26) | [AccessorModelBuilder.BuildSqlMap](../Smart.Data.Accessor.Generator/AccessorModelBuilder.cs#L90)<br>[AccessorModelBuilder.MakeSqlKey](../Smart.Data.Accessor.Generator/AccessorModelBuilder.cs#L111)<br>[AccessorModelBuilder.ResolveSqlKey](../Smart.Data.Accessor.Generator/AccessorModelBuilder.cs#L114)<br>[AccessorModelBuilder.BuildSqlEmitCode](../Smart.Data.Accessor.Generator/AccessorModelBuilder.cs#L2397)<br>[StringHelper.ContainsWholeWordIdentifier](../Smart.Data.Accessor.Generator/Helpers/StringHelper.cs#L16) | [詳細3 §2](#sql-section-2) |
+| [AccessorModelBuilder.ResolveBindMarker](../Smart.Data.Accessor.Generator/AccessorModelBuilder.cs#L285)<br>L285–L297 | [AccessorModelBuilder.BuildAccessorModel](../Smart.Data.Accessor.Generator/AccessorModelBuilder.cs#L321) | — | [詳細2 §3](#model-section-3) |
+| [AccessorModelBuilder.ReportInvalidNamingValue](../Smart.Data.Accessor.Generator/AccessorModelBuilder.cs#L299)<br>L299–L310 | [AccessorModelBuilder.BuildAccessorModel](../Smart.Data.Accessor.Generator/AccessorModelBuilder.cs#L321) | [NamingAttributeHelper.FindInvalid](../Smart.Data.Accessor.Shared/Helpers/NamingAttributeHelper.cs#L27) | [詳細2 §3](#model-section-3) |
+| [AccessorModelBuilder.ReportUndefinedEnumValue](../Smart.Data.Accessor.Generator/AccessorModelBuilder.cs#L312)<br>L312–L319 | [AccessorModelBuilder.BuildAccessorModel](../Smart.Data.Accessor.Generator/AccessorModelBuilder.cs#L321)<br>[AccessorModelBuilder.BuildPocoProperties](../Smart.Data.Accessor.Generator/AccessorModelBuilder.cs#L2233) | [EnumValueHelper.ToText](../Smart.Data.Accessor.Shared/Helpers/EnumValueHelper.cs#L44) | [詳細2 §3](#model-section-3) |
+| [AccessorModelBuilder.BuildAccessorModel](../Smart.Data.Accessor.Generator/AccessorModelBuilder.cs#L321)<br>L321–L1248 | [AccessorModelBuilder.BuildClassResult](../Smart.Data.Accessor.Generator/AccessorModelBuilder.cs#L56) | [AccessorModelBuilder.ResolveBindMarker](../Smart.Data.Accessor.Generator/AccessorModelBuilder.cs#L285)<br>[AccessorModelBuilder.ReportInvalidNamingValue](../Smart.Data.Accessor.Generator/AccessorModelBuilder.cs#L299)<br>[AccessorModelBuilder.ReportUndefinedEnumValue](../Smart.Data.Accessor.Generator/AccessorModelBuilder.cs#L312)<br>[AccessorModelBuilder.GetImplementationSignature](../Smart.Data.Accessor.Generator/AccessorModelBuilder.cs#L1261)<br>[AccessorModelBuilder.CollectMemberNames](../Smart.Data.Accessor.Generator/AccessorModelBuilder.cs#L1266)<br>[AccessorModelBuilder.CollectInjectNames](../Smart.Data.Accessor.Generator/AccessorModelBuilder.cs#L1296)<br>[AccessorModelBuilder.CollectImplicitNames](../Smart.Data.Accessor.Generator/AccessorModelBuilder.cs#L1311)<br>[AccessorModelBuilder.IsValidExecuteReturn](../Smart.Data.Accessor.Generator/AccessorModelBuilder.cs#L1529)<br>[AccessorModelBuilder.HasUserDeclaredFieldOrProperty](../Smart.Data.Accessor.Generator/AccessorModelBuilder.cs#L1540)<br>[AccessorModelBuilder.IsLikelyResolvableInjectType](../Smart.Data.Accessor.Generator/AccessorModelBuilder.cs#L1556)<br>[AccessorModelBuilder.ClassifyReturn](../Smart.Data.Accessor.Generator/AccessorModelBuilder.cs#L1591)<br>[AccessorModelBuilder.BuildColumnInfos](../Smart.Data.Accessor.Generator/AccessorModelBuilder.cs#L1780)<br>[AccessorModelBuilder.CreateSqlOffsetLocationFactory](../Smart.Data.Accessor.Generator/AccessorModelBuilder.cs#L1929)<br>[AccessorModelBuilder.IsPocoParameter](../Smart.Data.Accessor.Generator/AccessorModelBuilder.cs#L2208)<br>[AccessorModelBuilder.BuildPocoProperties](../Smart.Data.Accessor.Generator/AccessorModelBuilder.cs#L2233)<br>[AccessorModelBuilder.BuildMemberBindings](../Smart.Data.Accessor.Generator/AccessorModelBuilder.cs#L2295)<br>[AccessorModelBuilder.PocoOutputBindings](../Smart.Data.Accessor.Generator/AccessorModelBuilder.cs#L2321)<br>[AccessorModelBuilder.HasDataMethodAttribute](../Smart.Data.Accessor.Generator/AccessorModelBuilder.cs#L2333)<br>[AccessorModelBuilder.IsQueryBuilderAttribute](../Smart.Data.Accessor.Generator/AccessorModelBuilder.cs#L2371)<br>[AccessorModelBuilder.IsAsyncShape](../Smart.Data.Accessor.Generator/AccessorModelBuilder.cs#L2385)<br>[AccessorModelBuilder.IsReaderShape](../Smart.Data.Accessor.Generator/AccessorModelBuilder.cs#L2390)<br>[AccessorModelBuilder.BuildSqlEmitCode](../Smart.Data.Accessor.Generator/AccessorModelBuilder.cs#L2397)<br>[ValueBindingDiagnostics.Report](../Smart.Data.Accessor.Generator/ValueBindingDiagnostics.cs#L13)<br>[ValueBindingDiagnostics.ResolveConverter](../Smart.Data.Accessor.Generator/ValueBindingDiagnostics.cs#L35)<br>[EnumValueHelper.IsDefined](../Smart.Data.Accessor.Shared/Helpers/EnumValueHelper.cs#L9)<br>[MappingAttributeHelper.ResolveProfile](../Smart.Data.Accessor.Shared/Helpers/MappingAttributeHelper.cs#L12)<br>[MappingAttributeHelper.BuildTypeMapLookup](../Smart.Data.Accessor.Shared/Helpers/MappingAttributeHelper.cs#L26)<br>[MappingAttributeHelper.FindUndefinedTypeMaps](../Smart.Data.Accessor.Shared/Helpers/MappingAttributeHelper.cs#L70)<br>[NamingAttributeHelper.Resolve](../Smart.Data.Accessor.Shared/Helpers/NamingAttributeHelper.cs#L13)<br>[ValueBindingResolver.ResolveWithElement](../Smart.Data.Accessor.Shared/Helpers/ValueBindingResolver.cs#L140) | [詳細2 §2](#model-section-2) |
+| [AccessorModelBuilder.IsWritable](../Smart.Data.Accessor.Generator/AccessorModelBuilder.cs#L1250)<br>L1250–L1256 | [AccessorModelBuilder.BuildColumnInfos](../Smart.Data.Accessor.Generator/AccessorModelBuilder.cs#L1780) | — | [詳細2 §7.1](#model-section-7-1) |
+| [AccessorModelBuilder.IsObsoleteError](../Smart.Data.Accessor.Generator/AccessorModelBuilder.cs#L1258)<br>L1258–L1259 | [AccessorModelBuilder.BuildColumnInfos](../Smart.Data.Accessor.Generator/AccessorModelBuilder.cs#L1780)<br>[AccessorModelBuilder.BuildPocoProperties](../Smart.Data.Accessor.Generator/AccessorModelBuilder.cs#L2233) | — | [詳細2 §7.1](#model-section-7-1) |
+| [AccessorModelBuilder.GetImplementationSignature](../Smart.Data.Accessor.Generator/AccessorModelBuilder.cs#L1261)<br>L1261–L1264 | [AccessorModelBuilder.BuildAccessorModel](../Smart.Data.Accessor.Generator/AccessorModelBuilder.cs#L321) | — | [詳細2 §11](#model-section-11) |
+| [AccessorModelBuilder.CollectMemberNames](../Smart.Data.Accessor.Generator/AccessorModelBuilder.cs#L1266)<br>L1266–L1282 | [AccessorModelBuilder.BuildAccessorModel](../Smart.Data.Accessor.Generator/AccessorModelBuilder.cs#L321) | [AccessorModelBuilder.AddMemberNames](../Smart.Data.Accessor.Generator/AccessorModelBuilder.cs#L1284) | [詳細2 §5.2](#model-section-5-2) |
+| [AccessorModelBuilder.AddMemberNames](../Smart.Data.Accessor.Generator/AccessorModelBuilder.cs#L1284)<br>L1284–L1294 | [AccessorModelBuilder.CollectMemberNames](../Smart.Data.Accessor.Generator/AccessorModelBuilder.cs#L1266) | — | [詳細2 §5.2](#model-section-5-2) |
+| [AccessorModelBuilder.CollectInjectNames](../Smart.Data.Accessor.Generator/AccessorModelBuilder.cs#L1296)<br>L1296–L1309 | [AccessorModelBuilder.BuildAccessorModel](../Smart.Data.Accessor.Generator/AccessorModelBuilder.cs#L321) | — | [詳細2 §5.2](#model-section-5-2) |
+| [AccessorModelBuilder.CollectImplicitNames](../Smart.Data.Accessor.Generator/AccessorModelBuilder.cs#L1311)<br>L1311–L1361 | [AccessorModelBuilder.BuildAccessorModel](../Smart.Data.Accessor.Generator/AccessorModelBuilder.cs#L321) | [AccessorModelBuilder.EnumerateStaticMemberPaths](../Smart.Data.Accessor.Generator/AccessorModelBuilder.cs#L1363)<br>[EntityPropertyHelper.GetInstanceProperties](../Smart.Data.Accessor.Shared/Helpers/EntityPropertyHelper.cs#L7) | [詳細2 §5.2](#model-section-5-2) |
+| [AccessorModelBuilder.EnumerateStaticMemberPaths](../Smart.Data.Accessor.Generator/AccessorModelBuilder.cs#L1363)<br>L1363–L1366 | [AccessorModelBuilder.CollectImplicitNames](../Smart.Data.Accessor.Generator/AccessorModelBuilder.cs#L1311)<br>[AccessorModelBuilder.CollectPragmaImports](../Smart.Data.Accessor.Generator/AccessorModelBuilder.cs#L1467) | — | [詳細2 §5.2](#model-section-5-2) |
+| [AccessorModelBuilder.ResolveReferences](../Smart.Data.Accessor.Generator/AccessorModelBuilder.cs#L1368)<br>L1368–L1437 | [DataAccessorGenerator.Initialize](../Smart.Data.Accessor.Generator/DataAccessorGenerator.cs#L26) | [AccessorModelBuilder.IsResolvable](../Smart.Data.Accessor.Generator/AccessorModelBuilder.cs#L1439)<br>[AccessorModelBuilder.CollectPragmaImports](../Smart.Data.Accessor.Generator/AccessorModelBuilder.cs#L1467) | [詳細3 §7](#sql-section-7) |
+| [AccessorModelBuilder.IsResolvable](../Smart.Data.Accessor.Generator/AccessorModelBuilder.cs#L1439)<br>L1439–L1465 | [AccessorModelBuilder.ResolveReferences](../Smart.Data.Accessor.Generator/AccessorModelBuilder.cs#L1368) | — | [詳細3 §7](#sql-section-7) |
+| [AccessorModelBuilder.CollectPragmaImports](../Smart.Data.Accessor.Generator/AccessorModelBuilder.cs#L1467)<br>L1467–L1527 | [AccessorModelBuilder.ResolveReferences](../Smart.Data.Accessor.Generator/AccessorModelBuilder.cs#L1368) | [AccessorModelBuilder.EnumerateStaticMemberPaths](../Smart.Data.Accessor.Generator/AccessorModelBuilder.cs#L1363) | [詳細3 §7](#sql-section-7) |
+| [AccessorModelBuilder.IsValidExecuteReturn](../Smart.Data.Accessor.Generator/AccessorModelBuilder.cs#L1529)<br>L1529–L1538 | [AccessorModelBuilder.BuildAccessorModel](../Smart.Data.Accessor.Generator/AccessorModelBuilder.cs#L321) | — | [詳細2 §6](#model-section-6) |
+| [AccessorModelBuilder.HasUserDeclaredFieldOrProperty](../Smart.Data.Accessor.Generator/AccessorModelBuilder.cs#L1540)<br>L1540–L1554 | [AccessorModelBuilder.BuildAccessorModel](../Smart.Data.Accessor.Generator/AccessorModelBuilder.cs#L321) | — | [詳細2 §11](#model-section-11) |
+| [AccessorModelBuilder.IsLikelyResolvableInjectType](../Smart.Data.Accessor.Generator/AccessorModelBuilder.cs#L1556)<br>L1556–L1569 | [AccessorModelBuilder.BuildAccessorModel](../Smart.Data.Accessor.Generator/AccessorModelBuilder.cs#L321) | — | [詳細2 §11](#model-section-11) |
+| [AccessorModelBuilder.IsReaderType](../Smart.Data.Accessor.Generator/AccessorModelBuilder.cs#L1571)<br>L1571–L1589 | [AccessorModelBuilder.ClassifyReturn](../Smart.Data.Accessor.Generator/AccessorModelBuilder.cs#L1591) | — | [詳細2 §6](#model-section-6) |
+| [AccessorModelBuilder.ClassifyReturn](../Smart.Data.Accessor.Generator/AccessorModelBuilder.cs#L1591)<br>L1591–L1720 | [AccessorModelBuilder.BuildAccessorModel](../Smart.Data.Accessor.Generator/AccessorModelBuilder.cs#L321) | [AccessorModelBuilder.IsReaderType](../Smart.Data.Accessor.Generator/AccessorModelBuilder.cs#L1571)<br>[AccessorModelBuilder.IsDisallowedReturnType](../Smart.Data.Accessor.Generator/AccessorModelBuilder.cs#L1724)<br>[AccessorModelBuilder.IsListLike](../Smart.Data.Accessor.Generator/AccessorModelBuilder.cs#L1755) | [詳細2 §6](#model-section-6) |
+| [AccessorModelBuilder.IsDisallowedReturnType](../Smart.Data.Accessor.Generator/AccessorModelBuilder.cs#L1724)<br>L1724–L1753 | [AccessorModelBuilder.ClassifyReturn](../Smart.Data.Accessor.Generator/AccessorModelBuilder.cs#L1591) | — | [詳細2 §6](#model-section-6) |
+| [AccessorModelBuilder.IsListLike](../Smart.Data.Accessor.Generator/AccessorModelBuilder.cs#L1755)<br>L1755–L1778 | [AccessorModelBuilder.ClassifyReturn](../Smart.Data.Accessor.Generator/AccessorModelBuilder.cs#L1591) | — | [詳細2 §6](#model-section-6) |
+| [AccessorModelBuilder.BuildColumnInfos](../Smart.Data.Accessor.Generator/AccessorModelBuilder.cs#L1780)<br>L1780–L1927 | [AccessorModelBuilder.BuildAccessorModel](../Smart.Data.Accessor.Generator/AccessorModelBuilder.cs#L321) | [AccessorModelBuilder.IsWritable](../Smart.Data.Accessor.Generator/AccessorModelBuilder.cs#L1250)<br>[AccessorModelBuilder.IsObsoleteError](../Smart.Data.Accessor.Generator/AccessorModelBuilder.cs#L1258)<br>[AccessorModelBuilder.ResolveConverterBinding（local）](../Smart.Data.Accessor.Generator/AccessorModelBuilder.cs#L1792)<br>[AccessorModelBuilder.CheckNonNullableDbNull（local）](../Smart.Data.Accessor.Generator/AccessorModelBuilder.cs#L1806)<br>[AccessorModelBuilder.BuildUnmappedRequiredColumn](../Smart.Data.Accessor.Generator/AccessorModelBuilder.cs#L2130)<br>[AccessorModelBuilder.ClassifyColumnType](../Smart.Data.Accessor.Generator/AccessorModelBuilder.cs#L2140)<br>[AccessorSymbolExtensions.TryGetRecordPrimaryConstructor](../Smart.Data.Accessor.Generator/Helpers/AccessorSymbolExtensions.cs#L11)<br>[ColumnAttributeHelper.Read](../Smart.Data.Accessor.Shared/Helpers/ColumnAttributeHelper.cs#L14)<br>[EntityPropertyHelper.GetInstanceProperties](../Smart.Data.Accessor.Shared/Helpers/EntityPropertyHelper.cs#L7) | [詳細2 §7](#model-section-7) |
+| [AccessorModelBuilder.ResolveConverterBinding（local）](../Smart.Data.Accessor.Generator/AccessorModelBuilder.cs#L1792)<br>L1792–L1804 | [AccessorModelBuilder.BuildColumnInfos](../Smart.Data.Accessor.Generator/AccessorModelBuilder.cs#L1780) | [AccessorModelBuilder.ClassifyColumnType](../Smart.Data.Accessor.Generator/AccessorModelBuilder.cs#L2140)<br>[ValueBindingDiagnostics.ResolveConverter](../Smart.Data.Accessor.Generator/ValueBindingDiagnostics.cs#L35) | [詳細2 §7.1](#model-section-7-1) |
+| [AccessorModelBuilder.CheckNonNullableDbNull（local）](../Smart.Data.Accessor.Generator/AccessorModelBuilder.cs#L1806)<br>L1806–L1819 | [AccessorModelBuilder.BuildColumnInfos](../Smart.Data.Accessor.Generator/AccessorModelBuilder.cs#L1780) | — | [詳細2 §7.1](#model-section-7-1) |
+| [AccessorModelBuilder.CreateSqlOffsetLocationFactory](../Smart.Data.Accessor.Generator/AccessorModelBuilder.cs#L1929)<br>L1929–L1955 | [AccessorModelBuilder.BuildAccessorModel](../Smart.Data.Accessor.Generator/AccessorModelBuilder.cs#L321) | [AccessorModelBuilder.TryBuildOffsetMap](../Smart.Data.Accessor.Generator/AccessorModelBuilder.cs#L1957) | [詳細2 §10](#model-section-10) |
+| [AccessorModelBuilder.TryBuildOffsetMap](../Smart.Data.Accessor.Generator/AccessorModelBuilder.cs#L1957)<br>L1957–L2057 | [AccessorModelBuilder.CreateSqlOffsetLocationFactory](../Smart.Data.Accessor.Generator/AccessorModelBuilder.cs#L1929) | [AccessorModelBuilder.TryBuildRawOffsetMap](../Smart.Data.Accessor.Generator/AccessorModelBuilder.cs#L2059) | [詳細2 §10](#model-section-10) |
+| [AccessorModelBuilder.TryBuildRawOffsetMap](../Smart.Data.Accessor.Generator/AccessorModelBuilder.cs#L2059)<br>L2059–L2123 | [AccessorModelBuilder.TryBuildOffsetMap](../Smart.Data.Accessor.Generator/AccessorModelBuilder.cs#L1957) | — | [詳細2 §10](#model-section-10) |
+| [AccessorModelBuilder.BuildUnmappedRequiredColumn](../Smart.Data.Accessor.Generator/AccessorModelBuilder.cs#L2130)<br>L2130–L2138 | [AccessorModelBuilder.BuildColumnInfos](../Smart.Data.Accessor.Generator/AccessorModelBuilder.cs#L1780) | — | [詳細2 §7.1](#model-section-7-1) |
+| [AccessorModelBuilder.ClassifyColumnType](../Smart.Data.Accessor.Generator/AccessorModelBuilder.cs#L2140)<br>L2140–L2206 | [AccessorModelBuilder.BuildColumnInfos](../Smart.Data.Accessor.Generator/AccessorModelBuilder.cs#L1780)<br>[AccessorModelBuilder.ResolveConverterBinding（local）](../Smart.Data.Accessor.Generator/AccessorModelBuilder.cs#L1792) | — | [詳細2 §7.3](#model-section-7-3) |
+| [AccessorModelBuilder.IsPocoParameter](../Smart.Data.Accessor.Generator/AccessorModelBuilder.cs#L2208)<br>L2208–L2231 | [AccessorModelBuilder.BuildAccessorModel](../Smart.Data.Accessor.Generator/AccessorModelBuilder.cs#L321) | [EntityPropertyHelper.GetInstanceProperties](../Smart.Data.Accessor.Shared/Helpers/EntityPropertyHelper.cs#L7) | [詳細2 §9](#model-section-9) |
+| [AccessorModelBuilder.BuildPocoProperties](../Smart.Data.Accessor.Generator/AccessorModelBuilder.cs#L2233)<br>L2233–L2293 | [AccessorModelBuilder.BuildAccessorModel](../Smart.Data.Accessor.Generator/AccessorModelBuilder.cs#L321) | [AccessorModelBuilder.ReportUndefinedEnumValue](../Smart.Data.Accessor.Generator/AccessorModelBuilder.cs#L312)<br>[AccessorModelBuilder.IsObsoleteError](../Smart.Data.Accessor.Generator/AccessorModelBuilder.cs#L1258)<br>[ValueBindingDiagnostics.Report](../Smart.Data.Accessor.Generator/ValueBindingDiagnostics.cs#L13)<br>[EntityPropertyHelper.GetInstanceProperties](../Smart.Data.Accessor.Shared/Helpers/EntityPropertyHelper.cs#L7)<br>[EnumValueHelper.IsDefined](../Smart.Data.Accessor.Shared/Helpers/EnumValueHelper.cs#L9)<br>[NameConverter.Convert](../Smart.Data.Accessor.Shared/Helpers/NameConverter.cs#L16)<br>[ValueBindingResolver.Resolve](../Smart.Data.Accessor.Shared/Helpers/ValueBindingResolver.cs#L17) | [詳細2 §9](#model-section-9) |
+| [AccessorModelBuilder.BuildMemberBindings](../Smart.Data.Accessor.Generator/AccessorModelBuilder.cs#L2295)<br>L2295–L2317 | [AccessorModelBuilder.BuildAccessorModel](../Smart.Data.Accessor.Generator/AccessorModelBuilder.cs#L321) | [ValueBindingDiagnostics.Report](../Smart.Data.Accessor.Generator/ValueBindingDiagnostics.cs#L13)<br>[EntityPropertyHelper.GetInstanceProperties](../Smart.Data.Accessor.Shared/Helpers/EntityPropertyHelper.cs#L7)<br>[ValueBindingResolver.ResolveWithElement](../Smart.Data.Accessor.Shared/Helpers/ValueBindingResolver.cs#L140) | [詳細2 §5.2](#model-section-5-2) |
+| [AccessorModelBuilder.PocoOutputBindings](../Smart.Data.Accessor.Generator/AccessorModelBuilder.cs#L2321)<br>L2321–L2331 | [AccessorModelBuilder.BuildAccessorModel](../Smart.Data.Accessor.Generator/AccessorModelBuilder.cs#L321) | — | [詳細2 §9](#model-section-9) |
+| [AccessorModelBuilder.HasDataMethodAttribute](../Smart.Data.Accessor.Generator/AccessorModelBuilder.cs#L2333)<br>L2333–L2352 | [AccessorModelBuilder.BuildAccessorModel](../Smart.Data.Accessor.Generator/AccessorModelBuilder.cs#L321) | [AccessorModelBuilder.IsQueryBuilderAttribute](../Smart.Data.Accessor.Generator/AccessorModelBuilder.cs#L2371) | [詳細2 §4](#model-section-4) |
+| [AccessorModelBuilder.ReadIdentifier](../Smart.Data.Accessor.Generator/AccessorModelBuilder.cs#L2354)<br>L2354–L2363 | [AccessorModelBuilder.BuildSqlEmitCode](../Smart.Data.Accessor.Generator/AccessorModelBuilder.cs#L2397)<br>[AccessorModelBuilder.TryReadImplicitName](../Smart.Data.Accessor.Generator/AccessorModelBuilder.cs#L2675)<br>[AccessorModelBuilder.FindMemberBinding](../Smart.Data.Accessor.Generator/AccessorModelBuilder.cs#L2709) | [AccessorModelBuilder.CountVerbatim](../Smart.Data.Accessor.Generator/AccessorModelBuilder.cs#L2365) | [詳細3 §7](#sql-section-7) |
+| [AccessorModelBuilder.CountVerbatim](../Smart.Data.Accessor.Generator/AccessorModelBuilder.cs#L2365)<br>L2365–L2366 | [AccessorModelBuilder.ReadIdentifier](../Smart.Data.Accessor.Generator/AccessorModelBuilder.cs#L2354)<br>[AccessorModelBuilder.BuildSqlEmitCode](../Smart.Data.Accessor.Generator/AccessorModelBuilder.cs#L2397)<br>[AccessorModelBuilder.TryReadImplicitName](../Smart.Data.Accessor.Generator/AccessorModelBuilder.cs#L2675)<br>[AccessorModelBuilder.FindMemberBinding](../Smart.Data.Accessor.Generator/AccessorModelBuilder.cs#L2709) | — | [詳細3 §7](#sql-section-7) |
+| [AccessorModelBuilder.TrimVerbatim](../Smart.Data.Accessor.Generator/AccessorModelBuilder.cs#L2368)<br>L2368–L2369 | [AccessorModelBuilder.BuildSqlEmitCode](../Smart.Data.Accessor.Generator/AccessorModelBuilder.cs#L2397)<br>[AccessorModelBuilder.FindMemberBinding](../Smart.Data.Accessor.Generator/AccessorModelBuilder.cs#L2709) | — | [詳細3 §7](#sql-section-7) |
+| [AccessorModelBuilder.IsQueryBuilderAttribute](../Smart.Data.Accessor.Generator/AccessorModelBuilder.cs#L2371)<br>L2371–L2383 | [AccessorModelBuilder.BuildAccessorModel](../Smart.Data.Accessor.Generator/AccessorModelBuilder.cs#L321)<br>[AccessorModelBuilder.HasDataMethodAttribute](../Smart.Data.Accessor.Generator/AccessorModelBuilder.cs#L2333) | — | [詳細2 §4](#model-section-4) |
+| [AccessorModelBuilder.IsAsyncShape](../Smart.Data.Accessor.Generator/AccessorModelBuilder.cs#L2385)<br>L2385–L2388 | [AccessorModelBuilder.BuildAccessorModel](../Smart.Data.Accessor.Generator/AccessorModelBuilder.cs#L321) | — | [詳細2 §6](#model-section-6) |
+| [AccessorModelBuilder.IsReaderShape](../Smart.Data.Accessor.Generator/AccessorModelBuilder.cs#L2390)<br>L2390–L2391 | [AccessorModelBuilder.BuildAccessorModel](../Smart.Data.Accessor.Generator/AccessorModelBuilder.cs#L321) | — | [詳細2 §6](#model-section-6) |
+| [AccessorModelBuilder.BuildSqlEmitCode](../Smart.Data.Accessor.Generator/AccessorModelBuilder.cs#L2397)<br>L2397–L2620 | [AccessorModelBuilder.CompleteModel](../Smart.Data.Accessor.Generator/AccessorModelBuilder.cs#L143)<br>[AccessorModelBuilder.BuildAccessorModel](../Smart.Data.Accessor.Generator/AccessorModelBuilder.cs#L321) | [AccessorModelBuilder.ReadIdentifier](../Smart.Data.Accessor.Generator/AccessorModelBuilder.cs#L2354)<br>[AccessorModelBuilder.CountVerbatim](../Smart.Data.Accessor.Generator/AccessorModelBuilder.cs#L2365)<br>[AccessorModelBuilder.TrimVerbatim](../Smart.Data.Accessor.Generator/AccessorModelBuilder.cs#L2368)<br>[AccessorModelBuilder.BindImplicitProperties](../Smart.Data.Accessor.Generator/AccessorModelBuilder.cs#L2622)<br>[AccessorModelBuilder.FindMemberBinding](../Smart.Data.Accessor.Generator/AccessorModelBuilder.cs#L2709)<br>[StringHelper.ExtractRoot](../Smart.Data.Accessor.Generator/Helpers/StringHelper.cs#L9)<br>[NodeEmitter.Emit](../Smart.Data.Accessor.Generator/Sql/NodeEmitter.cs#L82)<br>[NodeBuilder.CheckBraceBalance](../Smart.Data.Accessor.Generator/Sql/Nodes/NodeBuilder.cs#L37)<br>[NodeBuilder.Build](../Smart.Data.Accessor.Generator/Sql/Nodes/NodeBuilder.cs#L120)<br>[SqlTokenizer.Tokenize](../Smart.Data.Accessor.Generator/Sql/SqlTokenizer.cs#L20)<br>[SqlTokenNormalizer.Normalize](../Smart.Data.Accessor.Generator/Sql/SqlTokenNormalizer.cs#L7) | [詳細3 §3](#sql-section-3) |
+| [AccessorModelBuilder.BindImplicitProperties](../Smart.Data.Accessor.Generator/AccessorModelBuilder.cs#L2622)<br>L2622–L2673 | [AccessorModelBuilder.BuildSqlEmitCode](../Smart.Data.Accessor.Generator/AccessorModelBuilder.cs#L2397) | [AccessorModelBuilder.TryReadImplicitName](../Smart.Data.Accessor.Generator/AccessorModelBuilder.cs#L2675) | [詳細3 §3](#sql-section-3) |
+| [AccessorModelBuilder.TryReadImplicitName](../Smart.Data.Accessor.Generator/AccessorModelBuilder.cs#L2675)<br>L2675–L2698 | [AccessorModelBuilder.BindImplicitProperties](../Smart.Data.Accessor.Generator/AccessorModelBuilder.cs#L2622) | [AccessorModelBuilder.ReadIdentifier](../Smart.Data.Accessor.Generator/AccessorModelBuilder.cs#L2354)<br>[AccessorModelBuilder.CountVerbatim](../Smart.Data.Accessor.Generator/AccessorModelBuilder.cs#L2365)<br>[AccessorModelBuilder.SkipWhiteSpace](../Smart.Data.Accessor.Generator/AccessorModelBuilder.cs#L2700) | [詳細3 §7](#sql-section-7) |
+| [AccessorModelBuilder.SkipWhiteSpace](../Smart.Data.Accessor.Generator/AccessorModelBuilder.cs#L2700)<br>L2700–L2707 | [AccessorModelBuilder.TryReadImplicitName](../Smart.Data.Accessor.Generator/AccessorModelBuilder.cs#L2675) | — | [詳細3 §7](#sql-section-7) |
+| [AccessorModelBuilder.FindMemberBinding](../Smart.Data.Accessor.Generator/AccessorModelBuilder.cs#L2709)<br>L2709–L2724 | [AccessorModelBuilder.BuildSqlEmitCode](../Smart.Data.Accessor.Generator/AccessorModelBuilder.cs#L2397) | [AccessorModelBuilder.ReadIdentifier](../Smart.Data.Accessor.Generator/AccessorModelBuilder.cs#L2354)<br>[AccessorModelBuilder.CountVerbatim](../Smart.Data.Accessor.Generator/AccessorModelBuilder.cs#L2365)<br>[AccessorModelBuilder.TrimVerbatim](../Smart.Data.Accessor.Generator/AccessorModelBuilder.cs#L2368) | [詳細3 §7](#sql-section-7) |
 
 ### Smart.Data.Accessor.Generator/AccessorSourceBuilder.cs
 
@@ -2915,39 +2981,37 @@ Source Generatorの入口、デリゲートによる結合、生成される呼�
 
 | 定義と行 | 直接の呼び出し元 | 直接の呼び出し先 | 解説 |
 | --- | --- | --- | --- |
-| [AccessorSourceBuilder.BuildInParameterCall](../Smart.Data.Accessor.Generator/AccessorSourceBuilder.cs#L17)<br>L17–L20 | [AccessorSourceBuilder.EmitDirectSqlSetup](../Smart.Data.Accessor.Generator/AccessorSourceBuilder.cs#L632)<br>[AccessorSourceBuilder.EmitProcedureSetup](../Smart.Data.Accessor.Generator/AccessorSourceBuilder.cs#L731) | [AccessorSourceBuilder.BuildParameterValueExpression](../Smart.Data.Accessor.Generator/AccessorSourceBuilder.cs#L22)<br>[CodeExpressionHelper.AddInParameterConverter](../Smart.Data.Accessor.Shared/Helpers/CodeExpressionHelper.cs#L12) | [詳細4 §5.2](#emission-section-5-2) |
-| [AccessorSourceBuilder.BuildParameterValueExpression](../Smart.Data.Accessor.Generator/AccessorSourceBuilder.cs#L22)<br>L22–L38 | [AccessorSourceBuilder.BuildInParameterCall](../Smart.Data.Accessor.Generator/AccessorSourceBuilder.cs#L17)<br>[AccessorSourceBuilder.EmitDirectSqlSetup](../Smart.Data.Accessor.Generator/AccessorSourceBuilder.cs#L632)<br>[AccessorSourceBuilder.EmitProcedureSetup](../Smart.Data.Accessor.Generator/AccessorSourceBuilder.cs#L731) | [CodeExpressionHelper.EnumCastValue](../Smart.Data.Accessor.Shared/Helpers/CodeExpressionHelper.cs#L15) | [詳細4 §5.2](#emission-section-5-2) |
-| [AccessorSourceBuilder.BuildPocoValueExpression](../Smart.Data.Accessor.Generator/AccessorSourceBuilder.cs#L40)<br>L40–L56 | [AccessorSourceBuilder.BuildPocoInParameterCall](../Smart.Data.Accessor.Generator/AccessorSourceBuilder.cs#L58)<br>[AccessorSourceBuilder.EmitPocoPropertyParameter](../Smart.Data.Accessor.Generator/AccessorSourceBuilder.cs#L63) | [CodeExpressionHelper.EnumCastValue](../Smart.Data.Accessor.Shared/Helpers/CodeExpressionHelper.cs#L15) | [詳細4 §5.2](#emission-section-5-2) |
-| [AccessorSourceBuilder.BuildPocoInParameterCall](../Smart.Data.Accessor.Generator/AccessorSourceBuilder.cs#L58)<br>L58–L61 | [AccessorSourceBuilder.EmitPocoPropertyParameter](../Smart.Data.Accessor.Generator/AccessorSourceBuilder.cs#L63) | [AccessorSourceBuilder.BuildPocoValueExpression](../Smart.Data.Accessor.Generator/AccessorSourceBuilder.cs#L40)<br>[CodeExpressionHelper.AddInParameterConverter](../Smart.Data.Accessor.Shared/Helpers/CodeExpressionHelper.cs#L12) | [詳細4 §5.2](#emission-section-5-2) |
-| [AccessorSourceBuilder.EmitPocoPropertyParameter](../Smart.Data.Accessor.Generator/AccessorSourceBuilder.cs#L63)<br>L63–L89 | [AccessorSourceBuilder.EmitDirectSqlSetup](../Smart.Data.Accessor.Generator/AccessorSourceBuilder.cs#L632)<br>[AccessorSourceBuilder.EmitProcedureSetup](../Smart.Data.Accessor.Generator/AccessorSourceBuilder.cs#L731) | [AccessorSourceBuilder.BuildPocoValueExpression](../Smart.Data.Accessor.Generator/AccessorSourceBuilder.cs#L40)<br>[AccessorSourceBuilder.BuildPocoInParameterCall](../Smart.Data.Accessor.Generator/AccessorSourceBuilder.cs#L58)<br>[CodeExpressionHelper.DbTypeSizeArgs](../Smart.Data.Accessor.Shared/Helpers/CodeExpressionHelper.cs#L20)<br>[CodeExpressionHelper.StringLiteral](../Smart.Data.Accessor.Shared/Helpers/CodeExpressionHelper.cs#L31) | [詳細4 §5.1](#emission-section-5-1) |
-| [AccessorSourceBuilder.BuildScalarReadExpression](../Smart.Data.Accessor.Generator/AccessorSourceBuilder.cs#L91)<br>L91–L99 | [AccessorSourceBuilder.EmitInvocation](../Smart.Data.Accessor.Generator/AccessorSourceBuilder.cs#L939) | — | [詳細4 §5.2](#emission-section-5-2) |
-| [AccessorSourceBuilder.Emit](../Smart.Data.Accessor.Generator/AccessorSourceBuilder.cs#L104)<br>L104–L172 | [DataAccessorGenerator.EmitAccessor](../Smart.Data.Accessor.Generator/DataAccessorGenerator.cs#L140) | [AccessorSourceBuilder.BuildMethodMappings](../Smart.Data.Accessor.Generator/AccessorSourceBuilder.cs#L178)<br>[AccessorSourceBuilder.EmitConstructor](../Smart.Data.Accessor.Generator/AccessorSourceBuilder.cs#L294)<br>[AccessorSourceBuilder.EmitMethod](../Smart.Data.Accessor.Generator/AccessorSourceBuilder.cs#L406)<br>[AccessorSourceBuilder.EmitRowMapperMethod](../Smart.Data.Accessor.Generator/AccessorSourceBuilder.cs#L1190)<br>[AccessorSourceBuilder.EmitOrdinalCacheStruct](../Smart.Data.Accessor.Generator/AccessorSourceBuilder.cs#L1427) | [詳細4 §1](#emission-section-1) |
-| [AccessorSourceBuilder.BuildMethodMappings](../Smart.Data.Accessor.Generator/AccessorSourceBuilder.cs#L178)<br>L178–L225 | [AccessorSourceBuilder.Emit](../Smart.Data.Accessor.Generator/AccessorSourceBuilder.cs#L104) | [AccessorSourceBuilder.ShortTypeName](../Smart.Data.Accessor.Generator/AccessorSourceBuilder.cs#L227)<br>[AccessorSourceBuilder.ContainsMappedPropertyName](../Smart.Data.Accessor.Generator/AccessorSourceBuilder.cs#L270)<br>[AccessorSourceBuilder.UniqueStructMemberName](../Smart.Data.Accessor.Generator/AccessorSourceBuilder.cs#L282) | [詳細4 §3](#emission-section-3) |
-| [AccessorSourceBuilder.ShortTypeName](../Smart.Data.Accessor.Generator/AccessorSourceBuilder.cs#L227)<br>L227–L268 | [AccessorSourceBuilder.BuildMethodMappings](../Smart.Data.Accessor.Generator/AccessorSourceBuilder.cs#L178) | — | [詳細4 §3](#emission-section-3) |
-| [AccessorSourceBuilder.ContainsMappedPropertyName](../Smart.Data.Accessor.Generator/AccessorSourceBuilder.cs#L270)<br>L270–L280 | [AccessorSourceBuilder.BuildMethodMappings](../Smart.Data.Accessor.Generator/AccessorSourceBuilder.cs#L178)<br>[AccessorSourceBuilder.UniqueStructMemberName](../Smart.Data.Accessor.Generator/AccessorSourceBuilder.cs#L282) | — | [詳細4 §3](#emission-section-3) |
-| [AccessorSourceBuilder.UniqueStructMemberName](../Smart.Data.Accessor.Generator/AccessorSourceBuilder.cs#L282)<br>L282–L292 | [AccessorSourceBuilder.BuildMethodMappings](../Smart.Data.Accessor.Generator/AccessorSourceBuilder.cs#L178)<br>[AccessorSourceBuilder.EmitOrdinalCacheStruct](../Smart.Data.Accessor.Generator/AccessorSourceBuilder.cs#L1427) | [AccessorSourceBuilder.ContainsMappedPropertyName](../Smart.Data.Accessor.Generator/AccessorSourceBuilder.cs#L270) | [詳細4 §3](#emission-section-3) |
-| [AccessorSourceBuilder.EmitConstructor](../Smart.Data.Accessor.Generator/AccessorSourceBuilder.cs#L294)<br>L294–L366 | [AccessorSourceBuilder.Emit](../Smart.Data.Accessor.Generator/AccessorSourceBuilder.cs#L104) | — | [詳細4 §2](#emission-section-2) |
-| [AccessorSourceBuilder.IsAsyncShape](../Smart.Data.Accessor.Generator/AccessorSourceBuilder.cs#L368)<br>L368–L371 | [AccessorSourceBuilder.EmitMethod](../Smart.Data.Accessor.Generator/AccessorSourceBuilder.cs#L406) | — | [詳細4 §4](#emission-section-4) |
-| [AccessorSourceBuilder.IsReaderShape](../Smart.Data.Accessor.Generator/AccessorSourceBuilder.cs#L373)<br>L373–L374 | [AccessorSourceBuilder.EmitMethod](../Smart.Data.Accessor.Generator/AccessorSourceBuilder.cs#L406)<br>[AccessorSourceBuilder.EmitInvocation](../Smart.Data.Accessor.Generator/AccessorSourceBuilder.cs#L939) | — | [詳細4 §4](#emission-section-4) |
-| [AccessorSourceBuilder.AppendCodeLines](../Smart.Data.Accessor.Generator/AccessorSourceBuilder.cs#L376)<br>L376–L403 | [AccessorSourceBuilder.EmitMethod](../Smart.Data.Accessor.Generator/AccessorSourceBuilder.cs#L406) | — | [詳細4 §4](#emission-section-4) |
-| [AccessorSourceBuilder.EmitMethod](../Smart.Data.Accessor.Generator/AccessorSourceBuilder.cs#L406)<br>L406–L629 | [AccessorSourceBuilder.Emit](../Smart.Data.Accessor.Generator/AccessorSourceBuilder.cs#L104) | [AccessorSourceBuilder.IsAsyncShape](../Smart.Data.Accessor.Generator/AccessorSourceBuilder.cs#L368)<br>[AccessorSourceBuilder.IsReaderShape](../Smart.Data.Accessor.Generator/AccessorSourceBuilder.cs#L373)<br>[AccessorSourceBuilder.AppendCodeLines](../Smart.Data.Accessor.Generator/AccessorSourceBuilder.cs#L376)<br>[AccessorSourceBuilder.EmitDirectSqlSetup](../Smart.Data.Accessor.Generator/AccessorSourceBuilder.cs#L632)<br>[AccessorSourceBuilder.EmitProcedureSetup](../Smart.Data.Accessor.Generator/AccessorSourceBuilder.cs#L731)<br>[AccessorSourceBuilder.EmitInvocation](../Smart.Data.Accessor.Generator/AccessorSourceBuilder.cs#L939)<br>[CodeExpressionHelper.StringLiteral](../Smart.Data.Accessor.Shared/Helpers/CodeExpressionHelper.cs#L31) | [詳細4 §4](#emission-section-4) |
-| [AccessorSourceBuilder.EmitDirectSqlSetup](../Smart.Data.Accessor.Generator/AccessorSourceBuilder.cs#L632)<br>L632–L718 | [AccessorSourceBuilder.EmitMethod](../Smart.Data.Accessor.Generator/AccessorSourceBuilder.cs#L406) | [AccessorSourceBuilder.BuildInParameterCall](../Smart.Data.Accessor.Generator/AccessorSourceBuilder.cs#L17)<br>[AccessorSourceBuilder.BuildParameterValueExpression](../Smart.Data.Accessor.Generator/AccessorSourceBuilder.cs#L22)<br>[AccessorSourceBuilder.EmitPocoPropertyParameter](../Smart.Data.Accessor.Generator/AccessorSourceBuilder.cs#L63)<br>[AccessorSourceBuilder.EmitProviderDbTypeAssignment](../Smart.Data.Accessor.Generator/AccessorSourceBuilder.cs#L720)<br>[CodeExpressionHelper.DbTypeSizeArgs](../Smart.Data.Accessor.Shared/Helpers/CodeExpressionHelper.cs#L20)<br>[CodeExpressionHelper.StringLiteral](../Smart.Data.Accessor.Shared/Helpers/CodeExpressionHelper.cs#L31) | [詳細4 §5.1](#emission-section-5-1) |
-| [AccessorSourceBuilder.EmitProviderDbTypeAssignment](../Smart.Data.Accessor.Generator/AccessorSourceBuilder.cs#L720)<br>L720–L729 | [AccessorSourceBuilder.EmitDirectSqlSetup](../Smart.Data.Accessor.Generator/AccessorSourceBuilder.cs#L632)<br>[AccessorSourceBuilder.EmitProcedureSetup](../Smart.Data.Accessor.Generator/AccessorSourceBuilder.cs#L731) | — | [詳細4 §5.1](#emission-section-5-1) |
-| [AccessorSourceBuilder.EmitProcedureSetup](../Smart.Data.Accessor.Generator/AccessorSourceBuilder.cs#L731)<br>L731–L823 | [AccessorSourceBuilder.EmitMethod](../Smart.Data.Accessor.Generator/AccessorSourceBuilder.cs#L406) | [AccessorSourceBuilder.BuildInParameterCall](../Smart.Data.Accessor.Generator/AccessorSourceBuilder.cs#L17)<br>[AccessorSourceBuilder.BuildParameterValueExpression](../Smart.Data.Accessor.Generator/AccessorSourceBuilder.cs#L22)<br>[AccessorSourceBuilder.EmitPocoPropertyParameter](../Smart.Data.Accessor.Generator/AccessorSourceBuilder.cs#L63)<br>[AccessorSourceBuilder.EmitProviderDbTypeAssignment](../Smart.Data.Accessor.Generator/AccessorSourceBuilder.cs#L720)<br>[CodeExpressionHelper.DbTypeSizeArgs](../Smart.Data.Accessor.Shared/Helpers/CodeExpressionHelper.cs#L20)<br>[CodeExpressionHelper.StringLiteral](../Smart.Data.Accessor.Shared/Helpers/CodeExpressionHelper.cs#L31) | [詳細4 §5.1](#emission-section-5-1) |
-| [AccessorSourceBuilder.EmitOutputWriteback](../Smart.Data.Accessor.Generator/AccessorSourceBuilder.cs#L825)<br>L825–L856 | [AccessorSourceBuilder.EmitInvocation](../Smart.Data.Accessor.Generator/AccessorSourceBuilder.cs#L939) | — | [詳細4 §7](#emission-section-7) |
-| [AccessorSourceBuilder.EmitReaderInvocation](../Smart.Data.Accessor.Generator/AccessorSourceBuilder.cs#L858)<br>L858–L889 | [AccessorSourceBuilder.EmitInvocation](../Smart.Data.Accessor.Generator/AccessorSourceBuilder.cs#L939) | [AccessorSourceBuilder.CommandBehaviorText](../Smart.Data.Accessor.Generator/AccessorSourceBuilder.cs#L903) | [詳細4 §6.3](#emission-section-6-3) |
-| [AccessorSourceBuilder.CommandBehaviorText](../Smart.Data.Accessor.Generator/AccessorSourceBuilder.cs#L903)<br>L903–L932 | [AccessorSourceBuilder.EmitReaderInvocation](../Smart.Data.Accessor.Generator/AccessorSourceBuilder.cs#L858) | — | [詳細4 §6.3](#emission-section-6-3) |
-| [AccessorSourceBuilder.QueryReaderBehavior](../Smart.Data.Accessor.Generator/AccessorSourceBuilder.cs#L934)<br>L934–L937 | [AccessorSourceBuilder.EmitInvocation](../Smart.Data.Accessor.Generator/AccessorSourceBuilder.cs#L939) | — | [詳細4 §6.2](#emission-section-6-2) |
-| [AccessorSourceBuilder.EmitInvocation](../Smart.Data.Accessor.Generator/AccessorSourceBuilder.cs#L939)<br>L939–L1135 | [AccessorSourceBuilder.EmitMethod](../Smart.Data.Accessor.Generator/AccessorSourceBuilder.cs#L406) | [AccessorSourceBuilder.BuildScalarReadExpression](../Smart.Data.Accessor.Generator/AccessorSourceBuilder.cs#L91)<br>[AccessorSourceBuilder.IsReaderShape](../Smart.Data.Accessor.Generator/AccessorSourceBuilder.cs#L373)<br>[AccessorSourceBuilder.EmitOutputWriteback](../Smart.Data.Accessor.Generator/AccessorSourceBuilder.cs#L825)<br>[AccessorSourceBuilder.EmitReaderInvocation](../Smart.Data.Accessor.Generator/AccessorSourceBuilder.cs#L858)<br>[AccessorSourceBuilder.QueryReaderBehavior](../Smart.Data.Accessor.Generator/AccessorSourceBuilder.cs#L934) | [詳細4 §6](#emission-section-6) |
-| [AccessorSourceBuilder.BuildColumnReadExpression](../Smart.Data.Accessor.Generator/AccessorSourceBuilder.cs#L1137)<br>L1137–L1188 | [AccessorSourceBuilder.EmitRowMapperMethod](../Smart.Data.Accessor.Generator/AccessorSourceBuilder.cs#L1190) | — | [詳細4 §8](#emission-section-8) |
-| [AccessorSourceBuilder.EmitRowMapperMethod](../Smart.Data.Accessor.Generator/AccessorSourceBuilder.cs#L1190)<br>L1190–L1310 | [AccessorSourceBuilder.Emit](../Smart.Data.Accessor.Generator/AccessorSourceBuilder.cs#L104) | [AccessorSourceBuilder.BuildColumnReadExpression](../Smart.Data.Accessor.Generator/AccessorSourceBuilder.cs#L1137) | [詳細4 §8](#emission-section-8) |
-| [AccessorSourceBuilder.ComputeSamplingHash](../Smart.Data.Accessor.Generator/AccessorSourceBuilder.cs#L1338)<br>L1338–L1347 | [AccessorSourceBuilder.CountSamplingCollisions](../Smart.Data.Accessor.Generator/AccessorSourceBuilder.cs#L1366)<br>[AccessorSourceBuilder.EmitHashMatchMethod](../Smart.Data.Accessor.Generator/AccessorSourceBuilder.cs#L1529) | — | [詳細4 §9.3](#emission-section-9-3) |
-| [AccessorSourceBuilder.IsSamplingTripleSafe](../Smart.Data.Accessor.Generator/AccessorSourceBuilder.cs#L1349)<br>L1349–L1364 | [AccessorSourceBuilder.SelectSamplingTriple](../Smart.Data.Accessor.Generator/AccessorSourceBuilder.cs#L1380) | — | [詳細4 §9.3](#emission-section-9-3) |
-| [AccessorSourceBuilder.CountSamplingCollisions](../Smart.Data.Accessor.Generator/AccessorSourceBuilder.cs#L1366)<br>L1366–L1378 | [AccessorSourceBuilder.SelectSamplingTriple](../Smart.Data.Accessor.Generator/AccessorSourceBuilder.cs#L1380) | [AccessorSourceBuilder.ComputeSamplingHash](../Smart.Data.Accessor.Generator/AccessorSourceBuilder.cs#L1338) | [詳細4 §9.3](#emission-section-9-3) |
-| [AccessorSourceBuilder.SelectSamplingTriple](../Smart.Data.Accessor.Generator/AccessorSourceBuilder.cs#L1380)<br>L1380–L1425 | [AccessorSourceBuilder.EmitOrdinalCacheStruct](../Smart.Data.Accessor.Generator/AccessorSourceBuilder.cs#L1427) | [AccessorSourceBuilder.IsSamplingTripleSafe](../Smart.Data.Accessor.Generator/AccessorSourceBuilder.cs#L1349)<br>[AccessorSourceBuilder.CountSamplingCollisions](../Smart.Data.Accessor.Generator/AccessorSourceBuilder.cs#L1366) | [詳細4 §9.3](#emission-section-9-3) |
-| [AccessorSourceBuilder.EmitOrdinalCacheStruct](../Smart.Data.Accessor.Generator/AccessorSourceBuilder.cs#L1427)<br>L1427–L1527 | [AccessorSourceBuilder.Emit](../Smart.Data.Accessor.Generator/AccessorSourceBuilder.cs#L104) | [AccessorSourceBuilder.UniqueStructMemberName](../Smart.Data.Accessor.Generator/AccessorSourceBuilder.cs#L282)<br>[AccessorSourceBuilder.SelectSamplingTriple](../Smart.Data.Accessor.Generator/AccessorSourceBuilder.cs#L1380)<br>[AccessorSourceBuilder.EmitHashMatchMethod](../Smart.Data.Accessor.Generator/AccessorSourceBuilder.cs#L1529)<br>[AccessorSourceBuilder.EmitDirectComparisonFromBody](../Smart.Data.Accessor.Generator/AccessorSourceBuilder.cs#L1590) | [詳細4 §9](#emission-section-9) |
-| [AccessorSourceBuilder.EmitHashMatchMethod](../Smart.Data.Accessor.Generator/AccessorSourceBuilder.cs#L1529)<br>L1529–L1588 | [AccessorSourceBuilder.EmitOrdinalCacheStruct](../Smart.Data.Accessor.Generator/AccessorSourceBuilder.cs#L1427) | [AccessorSourceBuilder.ComputeSamplingHash](../Smart.Data.Accessor.Generator/AccessorSourceBuilder.cs#L1338)<br>[CodeExpressionHelper.StringLiteral](../Smart.Data.Accessor.Shared/Helpers/CodeExpressionHelper.cs#L31) | [詳細4 §9.3](#emission-section-9-3) |
-| [AccessorSourceBuilder.EmitDirectComparisonFromBody](../Smart.Data.Accessor.Generator/AccessorSourceBuilder.cs#L1590)<br>L1590–L1643 | [AccessorSourceBuilder.EmitOrdinalCacheStruct](../Smart.Data.Accessor.Generator/AccessorSourceBuilder.cs#L1427) | [CodeExpressionHelper.StringLiteral](../Smart.Data.Accessor.Shared/Helpers/CodeExpressionHelper.cs#L31) | [詳細4 §9.2](#emission-section-9-2) |
+| [AccessorSourceBuilder.EmitDirectedParameter](../Smart.Data.Accessor.Generator/AccessorSourceBuilder.cs#L17)<br>L17–L50 | [AccessorSourceBuilder.EmitDirectSqlSetup](../Smart.Data.Accessor.Generator/AccessorSourceBuilder.cs#L639)<br>[AccessorSourceBuilder.EmitPocoProperties](../Smart.Data.Accessor.Generator/AccessorSourceBuilder.cs#L686)<br>[AccessorSourceBuilder.EmitProcedureSetup](../Smart.Data.Accessor.Generator/AccessorSourceBuilder.cs#L700) | [CodeExpressionHelper.InParameter](../Smart.Data.Accessor.Shared/Helpers/CodeExpressionHelper.cs#L34)<br>[CodeExpressionHelper.ConvertedValue](../Smart.Data.Accessor.Shared/Helpers/CodeExpressionHelper.cs#L47) | [詳細4 §5.1](#emission-section-5-1) |
+| [AccessorSourceBuilder.BuildOutputValueExpression](../Smart.Data.Accessor.Generator/AccessorSourceBuilder.cs#L52)<br>L52–L55 | [AccessorSourceBuilder.EmitOutputWriteback](../Smart.Data.Accessor.Generator/AccessorSourceBuilder.cs#L746) | — | [詳細4 §7](#emission-section-7) |
+| [AccessorSourceBuilder.BuildScalarReadExpression](../Smart.Data.Accessor.Generator/AccessorSourceBuilder.cs#L57)<br>L57–L65 | [AccessorSourceBuilder.EmitInvocation](../Smart.Data.Accessor.Generator/AccessorSourceBuilder.cs#L849) | — | [詳細4 §5.2](#emission-section-5-2) |
+| [AccessorSourceBuilder.Emit](../Smart.Data.Accessor.Generator/AccessorSourceBuilder.cs#L70)<br>L70–L136 | [DataAccessorGenerator.EmitAccessor](../Smart.Data.Accessor.Generator/DataAccessorGenerator.cs#L140) | [AccessorSourceBuilder.BuildMethodMappings](../Smart.Data.Accessor.Generator/AccessorSourceBuilder.cs#L142)<br>[AccessorSourceBuilder.EmitConstructor](../Smart.Data.Accessor.Generator/AccessorSourceBuilder.cs#L258)<br>[AccessorSourceBuilder.EmitMethod](../Smart.Data.Accessor.Generator/AccessorSourceBuilder.cs#L375)<br>[AccessorSourceBuilder.EmitRowMapperMethod](../Smart.Data.Accessor.Generator/AccessorSourceBuilder.cs#L1103)<br>[AccessorSourceBuilder.EmitOrdinalCacheStruct](../Smart.Data.Accessor.Generator/AccessorSourceBuilder.cs#L1340) | [詳細4 §1](#emission-section-1) |
+| [AccessorSourceBuilder.BuildMethodMappings](../Smart.Data.Accessor.Generator/AccessorSourceBuilder.cs#L142)<br>L142–L189 | [AccessorSourceBuilder.Emit](../Smart.Data.Accessor.Generator/AccessorSourceBuilder.cs#L70) | [AccessorSourceBuilder.ShortTypeName](../Smart.Data.Accessor.Generator/AccessorSourceBuilder.cs#L191)<br>[AccessorSourceBuilder.ContainsMappedPropertyName](../Smart.Data.Accessor.Generator/AccessorSourceBuilder.cs#L234)<br>[AccessorSourceBuilder.UniqueStructMemberName](../Smart.Data.Accessor.Generator/AccessorSourceBuilder.cs#L246) | [詳細4 §3](#emission-section-3) |
+| [AccessorSourceBuilder.ShortTypeName](../Smart.Data.Accessor.Generator/AccessorSourceBuilder.cs#L191)<br>L191–L232 | [AccessorSourceBuilder.BuildMethodMappings](../Smart.Data.Accessor.Generator/AccessorSourceBuilder.cs#L142) | — | [詳細4 §3](#emission-section-3) |
+| [AccessorSourceBuilder.ContainsMappedPropertyName](../Smart.Data.Accessor.Generator/AccessorSourceBuilder.cs#L234)<br>L234–L244 | [AccessorSourceBuilder.BuildMethodMappings](../Smart.Data.Accessor.Generator/AccessorSourceBuilder.cs#L142)<br>[AccessorSourceBuilder.UniqueStructMemberName](../Smart.Data.Accessor.Generator/AccessorSourceBuilder.cs#L246) | — | [詳細4 §3](#emission-section-3) |
+| [AccessorSourceBuilder.UniqueStructMemberName](../Smart.Data.Accessor.Generator/AccessorSourceBuilder.cs#L246)<br>L246–L256 | [AccessorSourceBuilder.BuildMethodMappings](../Smart.Data.Accessor.Generator/AccessorSourceBuilder.cs#L142)<br>[AccessorSourceBuilder.EmitOrdinalCacheStruct](../Smart.Data.Accessor.Generator/AccessorSourceBuilder.cs#L1340) | [AccessorSourceBuilder.ContainsMappedPropertyName](../Smart.Data.Accessor.Generator/AccessorSourceBuilder.cs#L234) | [詳細4 §3](#emission-section-3) |
+| [AccessorSourceBuilder.EmitConstructor](../Smart.Data.Accessor.Generator/AccessorSourceBuilder.cs#L258)<br>L258–L330 | [AccessorSourceBuilder.Emit](../Smart.Data.Accessor.Generator/AccessorSourceBuilder.cs#L70) | — | [詳細4 §2](#emission-section-2) |
+| [AccessorSourceBuilder.IsAsyncShape](../Smart.Data.Accessor.Generator/AccessorSourceBuilder.cs#L332)<br>L332–L335 | [AccessorSourceBuilder.EmitMethod](../Smart.Data.Accessor.Generator/AccessorSourceBuilder.cs#L375) | — | [詳細4 §4](#emission-section-4) |
+| [AccessorSourceBuilder.IsReaderShape](../Smart.Data.Accessor.Generator/AccessorSourceBuilder.cs#L337)<br>L337–L338 | [AccessorSourceBuilder.EmitMethod](../Smart.Data.Accessor.Generator/AccessorSourceBuilder.cs#L375)<br>[AccessorSourceBuilder.EmitInvocation](../Smart.Data.Accessor.Generator/AccessorSourceBuilder.cs#L849) | — | [詳細4 §4](#emission-section-4) |
+| [AccessorSourceBuilder.AppendCodeLines](../Smart.Data.Accessor.Generator/AccessorSourceBuilder.cs#L340)<br>L340–L367 | [AccessorSourceBuilder.EmitMethod](../Smart.Data.Accessor.Generator/AccessorSourceBuilder.cs#L375) | — | [詳細4 §4](#emission-section-4) |
+| [AccessorSourceBuilder.EmitAwaitUsing](../Smart.Data.Accessor.Generator/AccessorSourceBuilder.cs#L369)<br>L369–L372 | [AccessorSourceBuilder.EmitMethod](../Smart.Data.Accessor.Generator/AccessorSourceBuilder.cs#L375)<br>[AccessorSourceBuilder.EmitInvocation](../Smart.Data.Accessor.Generator/AccessorSourceBuilder.cs#L849) | — | [詳細4 §4.1](#emission-section-4-1) |
+| [AccessorSourceBuilder.EmitMethod](../Smart.Data.Accessor.Generator/AccessorSourceBuilder.cs#L375)<br>L375–L636 | [AccessorSourceBuilder.Emit](../Smart.Data.Accessor.Generator/AccessorSourceBuilder.cs#L70) | [AccessorSourceBuilder.IsAsyncShape](../Smart.Data.Accessor.Generator/AccessorSourceBuilder.cs#L332)<br>[AccessorSourceBuilder.IsReaderShape](../Smart.Data.Accessor.Generator/AccessorSourceBuilder.cs#L337)<br>[AccessorSourceBuilder.AppendCodeLines](../Smart.Data.Accessor.Generator/AccessorSourceBuilder.cs#L340)<br>[AccessorSourceBuilder.EmitAwaitUsing](../Smart.Data.Accessor.Generator/AccessorSourceBuilder.cs#L369)<br>[AccessorSourceBuilder.EmitDirectSqlSetup](../Smart.Data.Accessor.Generator/AccessorSourceBuilder.cs#L639)<br>[AccessorSourceBuilder.EmitProcedureSetup](../Smart.Data.Accessor.Generator/AccessorSourceBuilder.cs#L700)<br>[AccessorSourceBuilder.EmitInvocation](../Smart.Data.Accessor.Generator/AccessorSourceBuilder.cs#L849)<br>[CodeExpressionHelper.StringLiteral](../Smart.Data.Accessor.Shared/Helpers/CodeExpressionHelper.cs#L60) | [詳細4 §4](#emission-section-4) |
+| [AccessorSourceBuilder.EmitDirectSqlSetup](../Smart.Data.Accessor.Generator/AccessorSourceBuilder.cs#L639)<br>L639–L684 | [AccessorSourceBuilder.EmitMethod](../Smart.Data.Accessor.Generator/AccessorSourceBuilder.cs#L375) | [AccessorSourceBuilder.EmitDirectedParameter](../Smart.Data.Accessor.Generator/AccessorSourceBuilder.cs#L17)<br>[AccessorSourceBuilder.EmitPocoProperties](../Smart.Data.Accessor.Generator/AccessorSourceBuilder.cs#L686)<br>[CodeExpressionHelper.StringLiteral](../Smart.Data.Accessor.Shared/Helpers/CodeExpressionHelper.cs#L60) | [詳細4 §5.1](#emission-section-5-1) |
+| [AccessorSourceBuilder.EmitPocoProperties](../Smart.Data.Accessor.Generator/AccessorSourceBuilder.cs#L686)<br>L686–L698 | [AccessorSourceBuilder.EmitDirectSqlSetup](../Smart.Data.Accessor.Generator/AccessorSourceBuilder.cs#L639)<br>[AccessorSourceBuilder.EmitProcedureSetup](../Smart.Data.Accessor.Generator/AccessorSourceBuilder.cs#L700) | [AccessorSourceBuilder.EmitDirectedParameter](../Smart.Data.Accessor.Generator/AccessorSourceBuilder.cs#L17)<br>[CodeExpressionHelper.StringLiteral](../Smart.Data.Accessor.Shared/Helpers/CodeExpressionHelper.cs#L60) | [詳細4 §5.1](#emission-section-5-1) |
+| [AccessorSourceBuilder.EmitProcedureSetup](../Smart.Data.Accessor.Generator/AccessorSourceBuilder.cs#L700)<br>L700–L744 | [AccessorSourceBuilder.EmitMethod](../Smart.Data.Accessor.Generator/AccessorSourceBuilder.cs#L375) | [AccessorSourceBuilder.EmitDirectedParameter](../Smart.Data.Accessor.Generator/AccessorSourceBuilder.cs#L17)<br>[AccessorSourceBuilder.EmitPocoProperties](../Smart.Data.Accessor.Generator/AccessorSourceBuilder.cs#L686)<br>[CodeExpressionHelper.StringLiteral](../Smart.Data.Accessor.Shared/Helpers/CodeExpressionHelper.cs#L60) | [詳細4 §5.1](#emission-section-5-1) |
+| [AccessorSourceBuilder.EmitOutputWriteback](../Smart.Data.Accessor.Generator/AccessorSourceBuilder.cs#L746)<br>L746–L766 | [AccessorSourceBuilder.EmitInvocation](../Smart.Data.Accessor.Generator/AccessorSourceBuilder.cs#L849) | [AccessorSourceBuilder.BuildOutputValueExpression](../Smart.Data.Accessor.Generator/AccessorSourceBuilder.cs#L52) | [詳細4 §7](#emission-section-7) |
+| [AccessorSourceBuilder.EmitReaderInvocation](../Smart.Data.Accessor.Generator/AccessorSourceBuilder.cs#L768)<br>L768–L799 | [AccessorSourceBuilder.EmitInvocation](../Smart.Data.Accessor.Generator/AccessorSourceBuilder.cs#L849) | [AccessorSourceBuilder.CommandBehaviorText](../Smart.Data.Accessor.Generator/AccessorSourceBuilder.cs#L813) | [詳細4 §6.3](#emission-section-6-3) |
+| [AccessorSourceBuilder.CommandBehaviorText](../Smart.Data.Accessor.Generator/AccessorSourceBuilder.cs#L813)<br>L813–L842 | [AccessorSourceBuilder.EmitReaderInvocation](../Smart.Data.Accessor.Generator/AccessorSourceBuilder.cs#L768) | — | [詳細4 §6.3](#emission-section-6-3) |
+| [AccessorSourceBuilder.QueryReaderBehavior](../Smart.Data.Accessor.Generator/AccessorSourceBuilder.cs#L844)<br>L844–L847 | [AccessorSourceBuilder.EmitInvocation](../Smart.Data.Accessor.Generator/AccessorSourceBuilder.cs#L849) | — | [詳細4 §6.2](#emission-section-6-2) |
+| [AccessorSourceBuilder.EmitInvocation](../Smart.Data.Accessor.Generator/AccessorSourceBuilder.cs#L849)<br>L849–L1048 | [AccessorSourceBuilder.EmitMethod](../Smart.Data.Accessor.Generator/AccessorSourceBuilder.cs#L375) | [AccessorSourceBuilder.BuildScalarReadExpression](../Smart.Data.Accessor.Generator/AccessorSourceBuilder.cs#L57)<br>[AccessorSourceBuilder.IsReaderShape](../Smart.Data.Accessor.Generator/AccessorSourceBuilder.cs#L337)<br>[AccessorSourceBuilder.EmitAwaitUsing](../Smart.Data.Accessor.Generator/AccessorSourceBuilder.cs#L369)<br>[AccessorSourceBuilder.EmitOutputWriteback](../Smart.Data.Accessor.Generator/AccessorSourceBuilder.cs#L746)<br>[AccessorSourceBuilder.EmitReaderInvocation](../Smart.Data.Accessor.Generator/AccessorSourceBuilder.cs#L768)<br>[AccessorSourceBuilder.QueryReaderBehavior](../Smart.Data.Accessor.Generator/AccessorSourceBuilder.cs#L844) | [詳細4 §6](#emission-section-6) |
+| [AccessorSourceBuilder.BuildColumnReadExpression](../Smart.Data.Accessor.Generator/AccessorSourceBuilder.cs#L1050)<br>L1050–L1101 | [AccessorSourceBuilder.EmitRowMapperMethod](../Smart.Data.Accessor.Generator/AccessorSourceBuilder.cs#L1103) | — | [詳細4 §8](#emission-section-8) |
+| [AccessorSourceBuilder.EmitRowMapperMethod](../Smart.Data.Accessor.Generator/AccessorSourceBuilder.cs#L1103)<br>L1103–L1223 | [AccessorSourceBuilder.Emit](../Smart.Data.Accessor.Generator/AccessorSourceBuilder.cs#L70) | [AccessorSourceBuilder.BuildColumnReadExpression](../Smart.Data.Accessor.Generator/AccessorSourceBuilder.cs#L1050) | [詳細4 §8](#emission-section-8) |
+| [AccessorSourceBuilder.ComputeSamplingHash](../Smart.Data.Accessor.Generator/AccessorSourceBuilder.cs#L1251)<br>L1251–L1260 | [AccessorSourceBuilder.CountSamplingCollisions](../Smart.Data.Accessor.Generator/AccessorSourceBuilder.cs#L1279)<br>[AccessorSourceBuilder.EmitHashMatchMethod](../Smart.Data.Accessor.Generator/AccessorSourceBuilder.cs#L1442) | — | [詳細4 §9.3](#emission-section-9-3) |
+| [AccessorSourceBuilder.IsSamplingTripleSafe](../Smart.Data.Accessor.Generator/AccessorSourceBuilder.cs#L1262)<br>L1262–L1277 | [AccessorSourceBuilder.SelectSamplingTriple](../Smart.Data.Accessor.Generator/AccessorSourceBuilder.cs#L1293) | — | [詳細4 §9.3](#emission-section-9-3) |
+| [AccessorSourceBuilder.CountSamplingCollisions](../Smart.Data.Accessor.Generator/AccessorSourceBuilder.cs#L1279)<br>L1279–L1291 | [AccessorSourceBuilder.SelectSamplingTriple](../Smart.Data.Accessor.Generator/AccessorSourceBuilder.cs#L1293) | [AccessorSourceBuilder.ComputeSamplingHash](../Smart.Data.Accessor.Generator/AccessorSourceBuilder.cs#L1251) | [詳細4 §9.3](#emission-section-9-3) |
+| [AccessorSourceBuilder.SelectSamplingTriple](../Smart.Data.Accessor.Generator/AccessorSourceBuilder.cs#L1293)<br>L1293–L1338 | [AccessorSourceBuilder.EmitOrdinalCacheStruct](../Smart.Data.Accessor.Generator/AccessorSourceBuilder.cs#L1340) | [AccessorSourceBuilder.IsSamplingTripleSafe](../Smart.Data.Accessor.Generator/AccessorSourceBuilder.cs#L1262)<br>[AccessorSourceBuilder.CountSamplingCollisions](../Smart.Data.Accessor.Generator/AccessorSourceBuilder.cs#L1279) | [詳細4 §9.3](#emission-section-9-3) |
+| [AccessorSourceBuilder.EmitOrdinalCacheStruct](../Smart.Data.Accessor.Generator/AccessorSourceBuilder.cs#L1340)<br>L1340–L1440 | [AccessorSourceBuilder.Emit](../Smart.Data.Accessor.Generator/AccessorSourceBuilder.cs#L70) | [AccessorSourceBuilder.UniqueStructMemberName](../Smart.Data.Accessor.Generator/AccessorSourceBuilder.cs#L246)<br>[AccessorSourceBuilder.SelectSamplingTriple](../Smart.Data.Accessor.Generator/AccessorSourceBuilder.cs#L1293)<br>[AccessorSourceBuilder.EmitHashMatchMethod](../Smart.Data.Accessor.Generator/AccessorSourceBuilder.cs#L1442)<br>[AccessorSourceBuilder.EmitDirectComparisonFromBody](../Smart.Data.Accessor.Generator/AccessorSourceBuilder.cs#L1503) | [詳細4 §9](#emission-section-9) |
+| [AccessorSourceBuilder.EmitHashMatchMethod](../Smart.Data.Accessor.Generator/AccessorSourceBuilder.cs#L1442)<br>L1442–L1501 | [AccessorSourceBuilder.EmitOrdinalCacheStruct](../Smart.Data.Accessor.Generator/AccessorSourceBuilder.cs#L1340) | [AccessorSourceBuilder.ComputeSamplingHash](../Smart.Data.Accessor.Generator/AccessorSourceBuilder.cs#L1251)<br>[CodeExpressionHelper.StringLiteral](../Smart.Data.Accessor.Shared/Helpers/CodeExpressionHelper.cs#L60) | [詳細4 §9.3](#emission-section-9-3) |
+| [AccessorSourceBuilder.EmitDirectComparisonFromBody](../Smart.Data.Accessor.Generator/AccessorSourceBuilder.cs#L1503)<br>L1503–L1556 | [AccessorSourceBuilder.EmitOrdinalCacheStruct](../Smart.Data.Accessor.Generator/AccessorSourceBuilder.cs#L1340) | [CodeExpressionHelper.StringLiteral](../Smart.Data.Accessor.Shared/Helpers/CodeExpressionHelper.cs#L60) | [詳細4 §9.2](#emission-section-9-2) |
 
 ### Smart.Data.Accessor.Generator/Assembly.cs
 
@@ -2977,12 +3041,12 @@ Source Generatorの入口、デリゲートによる結合、生成される呼�
 | --- | --- | --- | --- |
 | [StandardModelBuilder.Build](../Smart.Data.Accessor.Generator/Builders/StandardModelBuilder.cs#L29)<br>L29–L55 | [QueryBuilderGenerator.Initialize](../Smart.Data.Accessor.Generator/Builders/QueryBuilderGenerator.cs#L15) | [ClassScanner.ResolveClass](../Smart.Data.Accessor.Shared/Builders/ClassScanner.cs#L22)<br>[ClassScanner.EnumerateMethods](../Smart.Data.Accessor.Shared/Builders/ClassScanner.cs#L47)<br>[MethodResolver.Resolve](../Smart.Data.Accessor.Shared/Builders/MethodResolver.cs#L17) | [詳細5 §3](#builders-section-3) |
 | [StandardModelBuilder.BuildInsert](../Smart.Data.Accessor.Generator/Builders/StandardModelBuilder.cs#L57)<br>L57–L58 | — | — | [詳細5 §5](#builders-section-5) |
-| [StandardModelBuilder.BuildUpdate](../Smart.Data.Accessor.Generator/Builders/StandardModelBuilder.cs#L60)<br>L60–L73 | — | [ColumnFlagsExtensions.IsKey](../Smart.Data.Accessor.Shared/Builders/ColumnBinding.cs#L34) | [詳細5 §5](#builders-section-5) |
-| [StandardModelBuilder.BuildDelete](../Smart.Data.Accessor.Generator/Builders/StandardModelBuilder.cs#L75)<br>L75–L82 | — | [ColumnFlagsExtensions.IsKey](../Smart.Data.Accessor.Shared/Builders/ColumnBinding.cs#L34) | [詳細5 §5](#builders-section-5) |
+| [StandardModelBuilder.BuildUpdate](../Smart.Data.Accessor.Generator/Builders/StandardModelBuilder.cs#L60)<br>L60–L73 | — | [ColumnFlagsExtensions.IsKey](../Smart.Data.Accessor.Shared/Builders/ColumnBinding.cs#L25) | [詳細5 §5](#builders-section-5) |
+| [StandardModelBuilder.BuildDelete](../Smart.Data.Accessor.Generator/Builders/StandardModelBuilder.cs#L75)<br>L75–L82 | — | [ColumnFlagsExtensions.IsKey](../Smart.Data.Accessor.Shared/Builders/ColumnBinding.cs#L25) | [詳細5 §5](#builders-section-5) |
 | [StandardModelBuilder.BuildCount](../Smart.Data.Accessor.Generator/Builders/StandardModelBuilder.cs#L84)<br>L84–L85 | — | — | [詳細5 §5](#builders-section-5) |
 | [StandardModelBuilder.BuildTruncate](../Smart.Data.Accessor.Generator/Builders/StandardModelBuilder.cs#L87)<br>L87–L88 | — | — | [詳細5 §5](#builders-section-5) |
 | [StandardModelBuilder.BuildSelect](../Smart.Data.Accessor.Generator/Builders/StandardModelBuilder.cs#L90)<br>L90–L97 | — | — | [詳細5 §5](#builders-section-5) |
-| [StandardModelBuilder.BuildSelectSingle](../Smart.Data.Accessor.Generator/Builders/StandardModelBuilder.cs#L99)<br>L99–L110 | — | [ColumnFlagsExtensions.IsKey](../Smart.Data.Accessor.Shared/Builders/ColumnBinding.cs#L34) | [詳細5 §5](#builders-section-5) |
+| [StandardModelBuilder.BuildSelectSingle](../Smart.Data.Accessor.Generator/Builders/StandardModelBuilder.cs#L99)<br>L99–L110 | — | [ColumnFlagsExtensions.IsKey](../Smart.Data.Accessor.Shared/Builders/ColumnBinding.cs#L25) | [詳細5 §5](#builders-section-5) |
 
 ### Smart.Data.Accessor.Generator/Builders/StandardSourceBuilder.cs
 
@@ -2990,24 +3054,14 @@ Source Generatorの入口、デリゲートによる結合、生成される呼�
 
 | 定義と行 | 直接の呼び出し元 | 直接の呼び出し先 | 解説 |
 | --- | --- | --- | --- |
-| [StandardSourceBuilder.EmitMethod](../Smart.Data.Accessor.Generator/Builders/StandardSourceBuilder.cs#L14)<br>L14–L44 | — | [StandardSourceBuilder.EmitInsert](../Smart.Data.Accessor.Generator/Builders/StandardSourceBuilder.cs#L46)<br>[StandardSourceBuilder.EmitUpdate](../Smart.Data.Accessor.Generator/Builders/StandardSourceBuilder.cs#L76)<br>[StandardSourceBuilder.EmitDelete](../Smart.Data.Accessor.Generator/Builders/StandardSourceBuilder.cs#L125)<br>[StandardSourceBuilder.EmitSelect](../Smart.Data.Accessor.Generator/Builders/StandardSourceBuilder.cs#L154)<br>[StandardSourceBuilder.EmitSelectSingle](../Smart.Data.Accessor.Generator/Builders/StandardSourceBuilder.cs#L190)<br>[StandardSourceBuilder.Quote](../Smart.Data.Accessor.Generator/Builders/StandardSourceBuilder.cs#L225)<br>[SqlEmit.OpenMethod](../Smart.Data.Accessor.Shared/Builders/SqlEmit.cs#L15)<br>[SqlEmit.CloseMethod](../Smart.Data.Accessor.Shared/Builders/SqlEmit.cs#L30)<br>[SqlEmit.EmitCommandText](../Smart.Data.Accessor.Shared/Builders/SqlEmit.cs#L35) | [詳細5 §6](#builders-section-6) |
-| [StandardSourceBuilder.EmitInsert](../Smart.Data.Accessor.Generator/Builders/StandardSourceBuilder.cs#L46)<br>L46–L74 | [StandardSourceBuilder.EmitMethod](../Smart.Data.Accessor.Generator/Builders/StandardSourceBuilder.cs#L14) | [StandardSourceBuilder.Quote](../Smart.Data.Accessor.Generator/Builders/StandardSourceBuilder.cs#L225)<br>[ColumnFlagsExtensions.IsDatabaseManaged](../Smart.Data.Accessor.Shared/Builders/ColumnBinding.cs#L36)<br>[SqlEmit.BindParams](../Smart.Data.Accessor.Shared/Builders/SqlEmit.cs#L32)<br>[SqlEmit.EmitCommandText](../Smart.Data.Accessor.Shared/Builders/SqlEmit.cs#L35)<br>[SqlEmit.EmitColumnParameter](../Smart.Data.Accessor.Shared/Builders/SqlEmit.cs#L38)<br>[SqlEmit.EmitValueParamBinding](../Smart.Data.Accessor.Shared/Builders/SqlEmit.cs#L66)<br>[SqlEmit.MemberAccess](../Smart.Data.Accessor.Shared/Builders/SqlEmit.cs#L79) | [詳細5 §6.1](#builders-section-6-1) |
-| [StandardSourceBuilder.EmitUpdate](../Smart.Data.Accessor.Generator/Builders/StandardSourceBuilder.cs#L76)<br>L76–L123 | [StandardSourceBuilder.EmitMethod](../Smart.Data.Accessor.Generator/Builders/StandardSourceBuilder.cs#L14) | [StandardSourceBuilder.Quote](../Smart.Data.Accessor.Generator/Builders/StandardSourceBuilder.cs#L225)<br>[ColumnFlagsExtensions.IsKey](../Smart.Data.Accessor.Shared/Builders/ColumnBinding.cs#L34)<br>[ColumnFlagsExtensions.IsDatabaseManaged](../Smart.Data.Accessor.Shared/Builders/ColumnBinding.cs#L36)<br>[SqlEmit.EmitCommandText](../Smart.Data.Accessor.Shared/Builders/SqlEmit.cs#L35)<br>[SqlEmit.EmitColumnParameter](../Smart.Data.Accessor.Shared/Builders/SqlEmit.cs#L38)<br>[SqlEmit.MemberAccess](../Smart.Data.Accessor.Shared/Builders/SqlEmit.cs#L79) | [詳細5 §6.1](#builders-section-6-1) |
-| [StandardSourceBuilder.EmitDelete](../Smart.Data.Accessor.Generator/Builders/StandardSourceBuilder.cs#L125)<br>L125–L152 | [StandardSourceBuilder.EmitMethod](../Smart.Data.Accessor.Generator/Builders/StandardSourceBuilder.cs#L14) | [StandardSourceBuilder.Quote](../Smart.Data.Accessor.Generator/Builders/StandardSourceBuilder.cs#L225)<br>[ColumnFlagsExtensions.IsKey](../Smart.Data.Accessor.Shared/Builders/ColumnBinding.cs#L34)<br>[SqlEmit.BindParams](../Smart.Data.Accessor.Shared/Builders/SqlEmit.cs#L32)<br>[SqlEmit.EmitCommandText](../Smart.Data.Accessor.Shared/Builders/SqlEmit.cs#L35)<br>[SqlEmit.EmitValueParamBinding](../Smart.Data.Accessor.Shared/Builders/SqlEmit.cs#L66) | [詳細5 §6.1](#builders-section-6-1) |
-| [StandardSourceBuilder.EmitSelect](../Smart.Data.Accessor.Generator/Builders/StandardSourceBuilder.cs#L154)<br>L154–L188 | [StandardSourceBuilder.EmitMethod](../Smart.Data.Accessor.Generator/Builders/StandardSourceBuilder.cs#L14) | [StandardSourceBuilder.Quote](../Smart.Data.Accessor.Generator/Builders/StandardSourceBuilder.cs#L225)<br>[StandardSourceBuilder.AppendPaging](../Smart.Data.Accessor.Generator/Builders/StandardSourceBuilder.cs#L227)<br>[ParameterFlagsExtensions.IsLimit](../Smart.Data.Accessor.Shared/Builders/ParameterBinding.cs#L29)<br>[ParameterFlagsExtensions.IsOffset](../Smart.Data.Accessor.Shared/Builders/ParameterBinding.cs#L31)<br>[SqlEmit.EmitCommandText](../Smart.Data.Accessor.Shared/Builders/SqlEmit.cs#L35)<br>[SqlEmit.EmitValueParamBinding](../Smart.Data.Accessor.Shared/Builders/SqlEmit.cs#L66) | [詳細5 §6.1](#builders-section-6-1) |
-| [StandardSourceBuilder.EmitSelectSingle](../Smart.Data.Accessor.Generator/Builders/StandardSourceBuilder.cs#L190)<br>L190–L223 | [StandardSourceBuilder.EmitMethod](../Smart.Data.Accessor.Generator/Builders/StandardSourceBuilder.cs#L14) | [StandardSourceBuilder.Quote](../Smart.Data.Accessor.Generator/Builders/StandardSourceBuilder.cs#L225)<br>[ColumnFlagsExtensions.IsKey](../Smart.Data.Accessor.Shared/Builders/ColumnBinding.cs#L34)<br>[SqlEmit.BindParams](../Smart.Data.Accessor.Shared/Builders/SqlEmit.cs#L32)<br>[SqlEmit.EmitCommandText](../Smart.Data.Accessor.Shared/Builders/SqlEmit.cs#L35)<br>[SqlEmit.EmitValueParamBinding](../Smart.Data.Accessor.Shared/Builders/SqlEmit.cs#L66) | [詳細5 §6.1](#builders-section-6-1) |
-| [StandardSourceBuilder.Quote](../Smart.Data.Accessor.Generator/Builders/StandardSourceBuilder.cs#L225)<br>L225–L225 | [StandardSourceBuilder.EmitMethod](../Smart.Data.Accessor.Generator/Builders/StandardSourceBuilder.cs#L14)<br>[StandardSourceBuilder.EmitInsert](../Smart.Data.Accessor.Generator/Builders/StandardSourceBuilder.cs#L46)<br>[StandardSourceBuilder.EmitUpdate](../Smart.Data.Accessor.Generator/Builders/StandardSourceBuilder.cs#L76)<br>[StandardSourceBuilder.EmitDelete](../Smart.Data.Accessor.Generator/Builders/StandardSourceBuilder.cs#L125)<br>[StandardSourceBuilder.EmitSelect](../Smart.Data.Accessor.Generator/Builders/StandardSourceBuilder.cs#L154)<br>[StandardSourceBuilder.EmitSelectSingle](../Smart.Data.Accessor.Generator/Builders/StandardSourceBuilder.cs#L190) | — | [詳細5 §6.1](#builders-section-6-1) |
-| [StandardSourceBuilder.AppendPaging](../Smart.Data.Accessor.Generator/Builders/StandardSourceBuilder.cs#L227)<br>L227–L237 | [StandardSourceBuilder.EmitSelect](../Smart.Data.Accessor.Generator/Builders/StandardSourceBuilder.cs#L154) | — | [詳細5 §6.1](#builders-section-6-1) |
-
-### Smart.Data.Accessor.Generator/ConverterResolver.cs
-
-[処理の解説](#model)。
-
-| 定義と行 | 直接の呼び出し元 | 直接の呼び出し先 | 解説 |
-| --- | --- | --- | --- |
-| [ConverterResolver.Resolve](../Smart.Data.Accessor.Generator/ConverterResolver.cs#L21)<br>L21–L60 | [AccessorModelBuilder.BuildAccessorModel](../Smart.Data.Accessor.Generator/AccessorModelBuilder.cs#L323)<br>[AccessorModelBuilder.ResolveConverterBinding（local）](../Smart.Data.Accessor.Generator/AccessorModelBuilder.cs#L1747)<br>[AccessorModelBuilder.BuildPocoProperties](../Smart.Data.Accessor.Generator/AccessorModelBuilder.cs#L2225) | [ConverterResolver.EnumerateScopeOwners](../Smart.Data.Accessor.Generator/ConverterResolver.cs#L62)<br>[ConverterResolver.Validate](../Smart.Data.Accessor.Generator/ConverterResolver.cs#L72)<br>[ConverterScopeHelper.CollectHandlerConverters](../Smart.Data.Accessor.Shared/Helpers/ConverterScopeHelper.cs#L40)<br>[ConverterScopeHelper.FindTypeKeyedConverter](../Smart.Data.Accessor.Shared/Helpers/ConverterScopeHelper.cs#L53) | [詳細2 §8](#model-section-8) |
-| [ConverterResolver.EnumerateScopeOwners](../Smart.Data.Accessor.Generator/ConverterResolver.cs#L62)<br>L62–L70 | [ConverterResolver.Resolve](../Smart.Data.Accessor.Generator/ConverterResolver.cs#L21) | — | [詳細2 §8](#model-section-8) |
-| [ConverterResolver.Validate](../Smart.Data.Accessor.Generator/ConverterResolver.cs#L72)<br>L72–L119 | [ConverterResolver.Resolve](../Smart.Data.Accessor.Generator/ConverterResolver.cs#L21) | [ConverterScopeHelper.TryGetConverterTypes](../Smart.Data.Accessor.Shared/Helpers/ConverterScopeHelper.cs#L68)<br>[ConverterScopeHelper.ClrMatchesValueType](../Smart.Data.Accessor.Shared/Helpers/ConverterScopeHelper.cs#L91)<br>[ConverterScopeHelper.HasCallableConversionMethods](../Smart.Data.Accessor.Shared/Helpers/ConverterScopeHelper.cs#L94) | [詳細2 §8](#model-section-8) |
+| [StandardSourceBuilder.EmitMethod](../Smart.Data.Accessor.Generator/Builders/StandardSourceBuilder.cs#L14)<br>L14–L44 | — | [StandardSourceBuilder.EmitInsert](../Smart.Data.Accessor.Generator/Builders/StandardSourceBuilder.cs#L46)<br>[StandardSourceBuilder.EmitUpdate](../Smart.Data.Accessor.Generator/Builders/StandardSourceBuilder.cs#L76)<br>[StandardSourceBuilder.EmitDelete](../Smart.Data.Accessor.Generator/Builders/StandardSourceBuilder.cs#L125)<br>[StandardSourceBuilder.EmitSelect](../Smart.Data.Accessor.Generator/Builders/StandardSourceBuilder.cs#L152)<br>[StandardSourceBuilder.EmitSelectSingle](../Smart.Data.Accessor.Generator/Builders/StandardSourceBuilder.cs#L188)<br>[StandardSourceBuilder.Quote](../Smart.Data.Accessor.Generator/Builders/StandardSourceBuilder.cs#L221)<br>[SqlEmit.OpenMethod](../Smart.Data.Accessor.Shared/Builders/SqlEmit.cs#L15)<br>[SqlEmit.CloseMethod](../Smart.Data.Accessor.Shared/Builders/SqlEmit.cs#L30)<br>[SqlEmit.EmitCommandText](../Smart.Data.Accessor.Shared/Builders/SqlEmit.cs#L35) | [詳細5 §6](#builders-section-6) |
+| [StandardSourceBuilder.EmitInsert](../Smart.Data.Accessor.Generator/Builders/StandardSourceBuilder.cs#L46)<br>L46–L74 | [StandardSourceBuilder.EmitMethod](../Smart.Data.Accessor.Generator/Builders/StandardSourceBuilder.cs#L14) | [StandardSourceBuilder.Quote](../Smart.Data.Accessor.Generator/Builders/StandardSourceBuilder.cs#L221)<br>[ColumnFlagsExtensions.IsDatabaseManaged](../Smart.Data.Accessor.Shared/Builders/ColumnBinding.cs#L27)<br>[SqlEmit.BindParams](../Smart.Data.Accessor.Shared/Builders/SqlEmit.cs#L32)<br>[SqlEmit.EmitCommandText](../Smart.Data.Accessor.Shared/Builders/SqlEmit.cs#L35)<br>[SqlEmit.EmitColumnParameter](../Smart.Data.Accessor.Shared/Builders/SqlEmit.cs#L38)<br>[SqlEmit.EmitValueParamBinding](../Smart.Data.Accessor.Shared/Builders/SqlEmit.cs#L43)<br>[SqlEmit.MemberAccess](../Smart.Data.Accessor.Shared/Builders/SqlEmit.cs#L48) | [詳細5 §6.1](#builders-section-6-1) |
+| [StandardSourceBuilder.EmitUpdate](../Smart.Data.Accessor.Generator/Builders/StandardSourceBuilder.cs#L76)<br>L76–L123 | [StandardSourceBuilder.EmitMethod](../Smart.Data.Accessor.Generator/Builders/StandardSourceBuilder.cs#L14) | [StandardSourceBuilder.Quote](../Smart.Data.Accessor.Generator/Builders/StandardSourceBuilder.cs#L221)<br>[ColumnFlagsExtensions.IsKey](../Smart.Data.Accessor.Shared/Builders/ColumnBinding.cs#L25)<br>[ColumnFlagsExtensions.IsDatabaseManaged](../Smart.Data.Accessor.Shared/Builders/ColumnBinding.cs#L27)<br>[SqlEmit.EmitCommandText](../Smart.Data.Accessor.Shared/Builders/SqlEmit.cs#L35)<br>[SqlEmit.EmitColumnParameter](../Smart.Data.Accessor.Shared/Builders/SqlEmit.cs#L38)<br>[SqlEmit.MemberAccess](../Smart.Data.Accessor.Shared/Builders/SqlEmit.cs#L48) | [詳細5 §6.1](#builders-section-6-1) |
+| [StandardSourceBuilder.EmitDelete](../Smart.Data.Accessor.Generator/Builders/StandardSourceBuilder.cs#L125)<br>L125–L150 | [StandardSourceBuilder.EmitMethod](../Smart.Data.Accessor.Generator/Builders/StandardSourceBuilder.cs#L14) | [StandardSourceBuilder.Quote](../Smart.Data.Accessor.Generator/Builders/StandardSourceBuilder.cs#L221)<br>[SqlEmit.BindParams](../Smart.Data.Accessor.Shared/Builders/SqlEmit.cs#L32)<br>[SqlEmit.EmitCommandText](../Smart.Data.Accessor.Shared/Builders/SqlEmit.cs#L35)<br>[SqlEmit.EmitValueParamBinding](../Smart.Data.Accessor.Shared/Builders/SqlEmit.cs#L43) | [詳細5 §6.1](#builders-section-6-1) |
+| [StandardSourceBuilder.EmitSelect](../Smart.Data.Accessor.Generator/Builders/StandardSourceBuilder.cs#L152)<br>L152–L186 | [StandardSourceBuilder.EmitMethod](../Smart.Data.Accessor.Generator/Builders/StandardSourceBuilder.cs#L14) | [StandardSourceBuilder.Quote](../Smart.Data.Accessor.Generator/Builders/StandardSourceBuilder.cs#L221)<br>[StandardSourceBuilder.AppendPaging](../Smart.Data.Accessor.Generator/Builders/StandardSourceBuilder.cs#L223)<br>[ParameterFlagsExtensions.IsLimit](../Smart.Data.Accessor.Shared/Builders/ParameterBinding.cs#L28)<br>[ParameterFlagsExtensions.IsOffset](../Smart.Data.Accessor.Shared/Builders/ParameterBinding.cs#L30)<br>[SqlEmit.EmitCommandText](../Smart.Data.Accessor.Shared/Builders/SqlEmit.cs#L35)<br>[SqlEmit.EmitValueParamBinding](../Smart.Data.Accessor.Shared/Builders/SqlEmit.cs#L43) | [詳細5 §6.1](#builders-section-6-1) |
+| [StandardSourceBuilder.EmitSelectSingle](../Smart.Data.Accessor.Generator/Builders/StandardSourceBuilder.cs#L188)<br>L188–L219 | [StandardSourceBuilder.EmitMethod](../Smart.Data.Accessor.Generator/Builders/StandardSourceBuilder.cs#L14) | [StandardSourceBuilder.Quote](../Smart.Data.Accessor.Generator/Builders/StandardSourceBuilder.cs#L221)<br>[SqlEmit.BindParams](../Smart.Data.Accessor.Shared/Builders/SqlEmit.cs#L32)<br>[SqlEmit.EmitCommandText](../Smart.Data.Accessor.Shared/Builders/SqlEmit.cs#L35)<br>[SqlEmit.EmitValueParamBinding](../Smart.Data.Accessor.Shared/Builders/SqlEmit.cs#L43) | [詳細5 §6.1](#builders-section-6-1) |
+| [StandardSourceBuilder.Quote](../Smart.Data.Accessor.Generator/Builders/StandardSourceBuilder.cs#L221)<br>L221–L221 | [StandardSourceBuilder.EmitMethod](../Smart.Data.Accessor.Generator/Builders/StandardSourceBuilder.cs#L14)<br>[StandardSourceBuilder.EmitInsert](../Smart.Data.Accessor.Generator/Builders/StandardSourceBuilder.cs#L46)<br>[StandardSourceBuilder.EmitUpdate](../Smart.Data.Accessor.Generator/Builders/StandardSourceBuilder.cs#L76)<br>[StandardSourceBuilder.EmitDelete](../Smart.Data.Accessor.Generator/Builders/StandardSourceBuilder.cs#L125)<br>[StandardSourceBuilder.EmitSelect](../Smart.Data.Accessor.Generator/Builders/StandardSourceBuilder.cs#L152)<br>[StandardSourceBuilder.EmitSelectSingle](../Smart.Data.Accessor.Generator/Builders/StandardSourceBuilder.cs#L188) | — | [詳細5 §6.1](#builders-section-6-1) |
+| [StandardSourceBuilder.AppendPaging](../Smart.Data.Accessor.Generator/Builders/StandardSourceBuilder.cs#L223)<br>L223–L233 | [StandardSourceBuilder.EmitSelect](../Smart.Data.Accessor.Generator/Builders/StandardSourceBuilder.cs#L152) | — | [詳細5 §6.1](#builders-section-6-1) |
 
 ### Smart.Data.Accessor.Generator/DataAccessorGenerator.cs
 
@@ -3015,9 +3069,9 @@ Source Generatorの入口、デリゲートによる結合、生成される呼�
 
 | 定義と行 | 直接の呼び出し元 | 直接の呼び出し先 | 解説 |
 | --- | --- | --- | --- |
-| [DataAccessorGenerator.Initialize](../Smart.Data.Accessor.Generator/DataAccessorGenerator.cs#L26)<br>L26–L119 | — | [AccessorModelBuilder.BuildClassResult](../Smart.Data.Accessor.Generator/AccessorModelBuilder.cs#L60)<br>[AccessorModelBuilder.CompleteModel](../Smart.Data.Accessor.Generator/AccessorModelBuilder.cs#L147)<br>[AccessorModelBuilder.ResolveReferences](../Smart.Data.Accessor.Generator/AccessorModelBuilder.cs#L1362)<br>[DataAccessorGenerator.SelectOption](../Smart.Data.Accessor.Generator/DataAccessorGenerator.cs#L121)<br>[DataAccessorGenerator.EmitAccessor](../Smart.Data.Accessor.Generator/DataAccessorGenerator.cs#L140)<br>[DataAccessorGenerator.SelectAccessors](../Smart.Data.Accessor.Generator/DataAccessorGenerator.cs#L154)<br>[DataAccessorGenerator.SelectDiagnostics](../Smart.Data.Accessor.Generator/DataAccessorGenerator.cs#L168)<br>[DataAccessorGenerator.CreateRegistryEntry](../Smart.Data.Accessor.Generator/DataAccessorGenerator.cs#L196)<br>[DataAccessorGenerator.EmitRegistry](../Smart.Data.Accessor.Generator/DataAccessorGenerator.cs#L210)<br>[DataAccessorGenerator.EmitRegistrations](../Smart.Data.Accessor.Generator/DataAccessorGenerator.cs#L273)<br>[RegistrationModelBuilder.BuildMethodResult](../Smart.Data.Accessor.Generator/RegistrationModelBuilder.cs#L17) | [詳細1 §2](#pipeline-section-2) |
+| [DataAccessorGenerator.Initialize](../Smart.Data.Accessor.Generator/DataAccessorGenerator.cs#L26)<br>L26–L119 | — | [AccessorModelBuilder.BuildClassResult](../Smart.Data.Accessor.Generator/AccessorModelBuilder.cs#L56)<br>[AccessorModelBuilder.CompleteModel](../Smart.Data.Accessor.Generator/AccessorModelBuilder.cs#L143)<br>[AccessorModelBuilder.ResolveReferences](../Smart.Data.Accessor.Generator/AccessorModelBuilder.cs#L1368)<br>[DataAccessorGenerator.SelectOption](../Smart.Data.Accessor.Generator/DataAccessorGenerator.cs#L121)<br>[DataAccessorGenerator.EmitAccessor](../Smart.Data.Accessor.Generator/DataAccessorGenerator.cs#L140)<br>[DataAccessorGenerator.SelectAccessors](../Smart.Data.Accessor.Generator/DataAccessorGenerator.cs#L154)<br>[DataAccessorGenerator.SelectDiagnostics](../Smart.Data.Accessor.Generator/DataAccessorGenerator.cs#L168)<br>[DataAccessorGenerator.CreateRegistryEntry](../Smart.Data.Accessor.Generator/DataAccessorGenerator.cs#L196)<br>[DataAccessorGenerator.EmitRegistry](../Smart.Data.Accessor.Generator/DataAccessorGenerator.cs#L210)<br>[DataAccessorGenerator.EmitRegistrations](../Smart.Data.Accessor.Generator/DataAccessorGenerator.cs#L273)<br>[RegistrationModelBuilder.BuildMethodResult](../Smart.Data.Accessor.Generator/RegistrationModelBuilder.cs#L17) | [詳細1 §2](#pipeline-section-2) |
 | [DataAccessorGenerator.SelectOption](../Smart.Data.Accessor.Generator/DataAccessorGenerator.cs#L121)<br>L121–L138 | [DataAccessorGenerator.Initialize](../Smart.Data.Accessor.Generator/DataAccessorGenerator.cs#L26) | — | [詳細1 §2.1](#pipeline-section-2-1) |
-| [DataAccessorGenerator.EmitAccessor](../Smart.Data.Accessor.Generator/DataAccessorGenerator.cs#L140)<br>L140–L144 | [DataAccessorGenerator.Initialize](../Smart.Data.Accessor.Generator/DataAccessorGenerator.cs#L26) | [AccessorSourceBuilder.Emit](../Smart.Data.Accessor.Generator/AccessorSourceBuilder.cs#L104)<br>[DataAccessorGenerator.GetHintName](../Smart.Data.Accessor.Generator/DataAccessorGenerator.cs#L148) | [詳細1 §4](#pipeline-section-4) |
+| [DataAccessorGenerator.EmitAccessor](../Smart.Data.Accessor.Generator/DataAccessorGenerator.cs#L140)<br>L140–L144 | [DataAccessorGenerator.Initialize](../Smart.Data.Accessor.Generator/DataAccessorGenerator.cs#L26) | [AccessorSourceBuilder.Emit](../Smart.Data.Accessor.Generator/AccessorSourceBuilder.cs#L70)<br>[DataAccessorGenerator.GetHintName](../Smart.Data.Accessor.Generator/DataAccessorGenerator.cs#L148) | [詳細1 §4](#pipeline-section-4) |
 | [DataAccessorGenerator.GetHintName](../Smart.Data.Accessor.Generator/DataAccessorGenerator.cs#L148)<br>L148–L149 | [DataAccessorGenerator.EmitAccessor](../Smart.Data.Accessor.Generator/DataAccessorGenerator.cs#L140)<br>[DataAccessorGenerator.SelectAccessors](../Smart.Data.Accessor.Generator/DataAccessorGenerator.cs#L154)<br>[DataAccessorGenerator.FindHintNameCollisions](../Smart.Data.Accessor.Generator/DataAccessorGenerator.cs#L173) | — | [詳細1 §3](#pipeline-section-3) |
 | [DataAccessorGenerator.GetClassName](../Smart.Data.Accessor.Generator/DataAccessorGenerator.cs#L151)<br>L151–L152 | [DataAccessorGenerator.FindHintNameCollisions](../Smart.Data.Accessor.Generator/DataAccessorGenerator.cs#L173)<br>[DataAccessorGenerator.EmitRegistrations](../Smart.Data.Accessor.Generator/DataAccessorGenerator.cs#L273) | — | [詳細1 §3](#pipeline-section-3) |
 | [DataAccessorGenerator.SelectAccessors](../Smart.Data.Accessor.Generator/DataAccessorGenerator.cs#L154)<br>L154–L166 | [DataAccessorGenerator.Initialize](../Smart.Data.Accessor.Generator/DataAccessorGenerator.cs#L26) | [DataAccessorGenerator.GetHintName](../Smart.Data.Accessor.Generator/DataAccessorGenerator.cs#L148)<br>[DataAccessorGenerator.FindHintNameCollisions](../Smart.Data.Accessor.Generator/DataAccessorGenerator.cs#L173) | [詳細1 §3](#pipeline-section-3) |
@@ -3038,7 +3092,7 @@ Source Generatorの入口、デリゲートによる結合、生成される呼�
 
 | 定義と行 | 直接の呼び出し元 | 直接の呼び出し先 | 解説 |
 | --- | --- | --- | --- |
-| [AccessorSymbolExtensions.TryGetRecordPrimaryConstructor](../Smart.Data.Accessor.Generator/Helpers/AccessorSymbolExtensions.cs#L11)<br>L11–L30 | [AccessorModelBuilder.BuildColumnInfos](../Smart.Data.Accessor.Generator/AccessorModelBuilder.cs#L1733) | — | [詳細2 §7.2](#model-section-7-2) |
+| [AccessorSymbolExtensions.TryGetRecordPrimaryConstructor](../Smart.Data.Accessor.Generator/Helpers/AccessorSymbolExtensions.cs#L11)<br>L11–L30 | [AccessorModelBuilder.BuildColumnInfos](../Smart.Data.Accessor.Generator/AccessorModelBuilder.cs#L1780) | — | [詳細2 §7.2](#model-section-7-2) |
 
 ### Smart.Data.Accessor.Generator/Helpers/StringHelper.cs
 
@@ -3046,8 +3100,8 @@ Source Generatorの入口、デリゲートによる結合、生成される呼�
 
 | 定義と行 | 直接の呼び出し元 | 直接の呼び出し先 | 解説 |
 | --- | --- | --- | --- |
-| [StringHelper.ExtractRoot](../Smart.Data.Accessor.Generator/Helpers/StringHelper.cs#L9)<br>L9–L13 | [AccessorModelBuilder.BuildSqlEmitCode](../Smart.Data.Accessor.Generator/AccessorModelBuilder.cs#L2424)<br>[NodeEmitter.Emit](../Smart.Data.Accessor.Generator/Sql/NodeEmitter.cs#L102) | — | [詳細6 §9](#reference-section-9) |
-| [StringHelper.ContainsWholeWordIdentifier](../Smart.Data.Accessor.Generator/Helpers/StringHelper.cs#L16)<br>L16–L35 | [AccessorModelBuilder.CompleteModel](../Smart.Data.Accessor.Generator/AccessorModelBuilder.cs#L147) | [StringHelper.IsIdentifierChar](../Smart.Data.Accessor.Generator/Helpers/StringHelper.cs#L37) | [詳細6 §9](#reference-section-9) |
+| [StringHelper.ExtractRoot](../Smart.Data.Accessor.Generator/Helpers/StringHelper.cs#L9)<br>L9–L13 | [AccessorModelBuilder.BuildSqlEmitCode](../Smart.Data.Accessor.Generator/AccessorModelBuilder.cs#L2397)<br>[NodeEmitter.Emit](../Smart.Data.Accessor.Generator/Sql/NodeEmitter.cs#L82) | — | [詳細6 §9](#reference-section-9) |
+| [StringHelper.ContainsWholeWordIdentifier](../Smart.Data.Accessor.Generator/Helpers/StringHelper.cs#L16)<br>L16–L35 | [AccessorModelBuilder.CompleteModel](../Smart.Data.Accessor.Generator/AccessorModelBuilder.cs#L143) | [StringHelper.IsIdentifierChar](../Smart.Data.Accessor.Generator/Helpers/StringHelper.cs#L37) | [詳細6 §9](#reference-section-9) |
 | [StringHelper.IsIdentifierChar](../Smart.Data.Accessor.Generator/Helpers/StringHelper.cs#L37)<br>L37–L37 | [StringHelper.ContainsWholeWordIdentifier](../Smart.Data.Accessor.Generator/Helpers/StringHelper.cs#L16) | — | [詳細6 §9](#reference-section-9) |
 
 ### Smart.Data.Accessor.Generator/RegistrationModelBuilder.cs
@@ -3066,10 +3120,11 @@ Source Generatorの入口、デリゲートによる結合、生成される呼�
 | 定義と行 | 直接の呼び出し元 | 直接の呼び出し先 | 解説 |
 | --- | --- | --- | --- |
 | [NodeEmitter.EmitResult.EmitResult](../Smart.Data.Accessor.Generator/Sql/NodeEmitter.cs#L34)<br>L34–L48 | — | — | [詳細3 §6](#sql-section-6) |
-| [NodeEmitter.Emit](../Smart.Data.Accessor.Generator/Sql/NodeEmitter.cs#L93)<br>L93–L94 | — | [NodeEmitter.Emit](../Smart.Data.Accessor.Generator/Sql/NodeEmitter.cs#L102) | [詳細3 §6](#sql-section-6) |
-| [NodeEmitter.Emit](../Smart.Data.Accessor.Generator/Sql/NodeEmitter.cs#L96)<br>L96–L100 | — | [NodeEmitter.Emit](../Smart.Data.Accessor.Generator/Sql/NodeEmitter.cs#L102) | [詳細3 §6](#sql-section-6) |
-| [NodeEmitter.Emit](../Smart.Data.Accessor.Generator/Sql/NodeEmitter.cs#L102)<br>L102–L251 | [AccessorModelBuilder.BuildSqlEmitCode](../Smart.Data.Accessor.Generator/AccessorModelBuilder.cs#L2424)<br>[NodeEmitter.Emit](../Smart.Data.Accessor.Generator/Sql/NodeEmitter.cs#L93)<br>[NodeEmitter.Emit](../Smart.Data.Accessor.Generator/Sql/NodeEmitter.cs#L96) | [StringHelper.ExtractRoot](../Smart.Data.Accessor.Generator/Helpers/StringHelper.cs#L9)<br>[NodeEmitter.EmitParamLine（local）](../Smart.Data.Accessor.Generator/Sql/NodeEmitter.cs#L119)<br>[CodeExpressionHelper.AddInParameterConverter](../Smart.Data.Accessor.Shared/Helpers/CodeExpressionHelper.cs#L12)<br>[CodeExpressionHelper.EnumCastValue](../Smart.Data.Accessor.Shared/Helpers/CodeExpressionHelper.cs#L15)<br>[CodeExpressionHelper.DbTypeSizeArgs](../Smart.Data.Accessor.Shared/Helpers/CodeExpressionHelper.cs#L20)<br>[CodeExpressionHelper.StringLiteral](../Smart.Data.Accessor.Shared/Helpers/CodeExpressionHelper.cs#L31) | [詳細3 §6](#sql-section-6) |
-| [NodeEmitter.EmitParamLine（local）](../Smart.Data.Accessor.Generator/Sql/NodeEmitter.cs#L119)<br>L119–L123 | [NodeEmitter.Emit](../Smart.Data.Accessor.Generator/Sql/NodeEmitter.cs#L102) | — | [詳細3 §6](#sql-section-6) |
+| [NodeEmitter.Emit](../Smart.Data.Accessor.Generator/Sql/NodeEmitter.cs#L73)<br>L73–L74 | — | [NodeEmitter.Emit](../Smart.Data.Accessor.Generator/Sql/NodeEmitter.cs#L82) | [詳細3 §6](#sql-section-6) |
+| [NodeEmitter.Emit](../Smart.Data.Accessor.Generator/Sql/NodeEmitter.cs#L76)<br>L76–L80 | — | [NodeEmitter.Emit](../Smart.Data.Accessor.Generator/Sql/NodeEmitter.cs#L82) | [詳細3 §6](#sql-section-6) |
+| [NodeEmitter.Emit](../Smart.Data.Accessor.Generator/Sql/NodeEmitter.cs#L82)<br>L82–L205 | [AccessorModelBuilder.BuildSqlEmitCode](../Smart.Data.Accessor.Generator/AccessorModelBuilder.cs#L2397)<br>[NodeEmitter.Emit](../Smart.Data.Accessor.Generator/Sql/NodeEmitter.cs#L73)<br>[NodeEmitter.Emit](../Smart.Data.Accessor.Generator/Sql/NodeEmitter.cs#L76) | [StringHelper.ExtractRoot](../Smart.Data.Accessor.Generator/Helpers/StringHelper.cs#L9)<br>[NodeEmitter.EmitParamLine（local）](../Smart.Data.Accessor.Generator/Sql/NodeEmitter.cs#L100)<br>[NodeEmitter.InParameters](../Smart.Data.Accessor.Generator/Sql/NodeEmitter.cs#L207)<br>[CodeExpressionHelper.InParameter](../Smart.Data.Accessor.Shared/Helpers/CodeExpressionHelper.cs#L34)<br>[CodeExpressionHelper.ConvertedValue](../Smart.Data.Accessor.Shared/Helpers/CodeExpressionHelper.cs#L47)<br>[CodeExpressionHelper.StringLiteral](../Smart.Data.Accessor.Shared/Helpers/CodeExpressionHelper.cs#L60) | [詳細3 §6](#sql-section-6) |
+| [NodeEmitter.EmitParamLine（local）](../Smart.Data.Accessor.Generator/Sql/NodeEmitter.cs#L100)<br>L100–L104 | [NodeEmitter.Emit](../Smart.Data.Accessor.Generator/Sql/NodeEmitter.cs#L82) | — | [詳細3 §6](#sql-section-6) |
+| [NodeEmitter.InParameters](../Smart.Data.Accessor.Generator/Sql/NodeEmitter.cs#L207)<br>L207–L213 | [NodeEmitter.Emit](../Smart.Data.Accessor.Generator/Sql/NodeEmitter.cs#L82) | [CodeExpressionHelper.DbTypeSizeArgs](../Smart.Data.Accessor.Shared/Helpers/CodeExpressionHelper.cs#L20)<br>[CodeExpressionHelper.InParameter](../Smart.Data.Accessor.Shared/Helpers/CodeExpressionHelper.cs#L34) | [詳細3 §6.2](#sql-section-6-2) |
 
 ### Smart.Data.Accessor.Generator/Sql/Nodes/CodeNode.cs
 
@@ -3086,13 +3141,13 @@ Source Generatorの入口、デリゲートによる結合、生成される呼�
 | 定義と行 | 直接の呼び出し元 | 直接の呼び出し先 | 解説 |
 | --- | --- | --- | --- |
 | [NodeBuilder.NodeBuilder](../Smart.Data.Accessor.Generator/Sql/Nodes/NodeBuilder.cs#L23)<br>L23–L26 | — | — | [詳細3 §5](#sql-section-5) |
-| [NodeBuilder.CheckBraceBalance](../Smart.Data.Accessor.Generator/Sql/Nodes/NodeBuilder.cs#L37)<br>L37–L78 | [AccessorModelBuilder.BuildSqlEmitCode](../Smart.Data.Accessor.Generator/AccessorModelBuilder.cs#L2424) | [NodeBuilder.SkipLiteral](../Smart.Data.Accessor.Generator/Sql/Nodes/NodeBuilder.cs#L80) | [詳細3 §5.2](#sql-section-5-2) |
+| [NodeBuilder.CheckBraceBalance](../Smart.Data.Accessor.Generator/Sql/Nodes/NodeBuilder.cs#L37)<br>L37–L78 | [AccessorModelBuilder.BuildSqlEmitCode](../Smart.Data.Accessor.Generator/AccessorModelBuilder.cs#L2397) | [NodeBuilder.SkipLiteral](../Smart.Data.Accessor.Generator/Sql/Nodes/NodeBuilder.cs#L80) | [詳細3 §5.2](#sql-section-5-2) |
 | [NodeBuilder.SkipLiteral](../Smart.Data.Accessor.Generator/Sql/Nodes/NodeBuilder.cs#L80)<br>L80–L95 | [NodeBuilder.CheckBraceBalance](../Smart.Data.Accessor.Generator/Sql/Nodes/NodeBuilder.cs#L37) | — | [詳細3 §5.2](#sql-section-5-2) |
 | [NodeBuilder.NextToken](../Smart.Data.Accessor.Generator/Sql/Nodes/NodeBuilder.cs#L97)<br>L97–L97 | [NodeBuilder.SkipToken](../Smart.Data.Accessor.Generator/Sql/Nodes/NodeBuilder.cs#L241) | — | [詳細3 §5.1](#sql-section-5-1) |
 | [NodeBuilder.Flush](../Smart.Data.Accessor.Generator/Sql/Nodes/NodeBuilder.cs#L99)<br>L99–L106 | [NodeBuilder.AddPragmaNode](../Smart.Data.Accessor.Generator/Sql/Nodes/NodeBuilder.cs#L108)<br>[NodeBuilder.AddBody](../Smart.Data.Accessor.Generator/Sql/Nodes/NodeBuilder.cs#L114)<br>[NodeBuilder.Build](../Smart.Data.Accessor.Generator/Sql/Nodes/NodeBuilder.cs#L120) | — | [詳細3 §5](#sql-section-5) |
 | [NodeBuilder.AddPragmaNode](../Smart.Data.Accessor.Generator/Sql/Nodes/NodeBuilder.cs#L108)<br>L108–L112 | [NodeBuilder.ParseComment](../Smart.Data.Accessor.Generator/Sql/Nodes/NodeBuilder.cs#L192) | [NodeBuilder.Flush](../Smart.Data.Accessor.Generator/Sql/Nodes/NodeBuilder.cs#L99) | [詳細3 §5](#sql-section-5) |
 | [NodeBuilder.AddBody](../Smart.Data.Accessor.Generator/Sql/Nodes/NodeBuilder.cs#L114)<br>L114–L118 | [NodeBuilder.ParseComment](../Smart.Data.Accessor.Generator/Sql/Nodes/NodeBuilder.cs#L192) | [NodeBuilder.Flush](../Smart.Data.Accessor.Generator/Sql/Nodes/NodeBuilder.cs#L99) | [詳細3 §5](#sql-section-5) |
-| [NodeBuilder.Build](../Smart.Data.Accessor.Generator/Sql/Nodes/NodeBuilder.cs#L120)<br>L120–L159 | [AccessorModelBuilder.BuildSqlEmitCode](../Smart.Data.Accessor.Generator/AccessorModelBuilder.cs#L2424) | [NodeBuilder.Flush](../Smart.Data.Accessor.Generator/Sql/Nodes/NodeBuilder.cs#L99)<br>[NodeBuilder.TrimBodyEdges](../Smart.Data.Accessor.Generator/Sql/Nodes/NodeBuilder.cs#L161)<br>[NodeBuilder.ParseComment](../Smart.Data.Accessor.Generator/Sql/Nodes/NodeBuilder.cs#L192) | [詳細3 §5](#sql-section-5) |
+| [NodeBuilder.Build](../Smart.Data.Accessor.Generator/Sql/Nodes/NodeBuilder.cs#L120)<br>L120–L159 | [AccessorModelBuilder.BuildSqlEmitCode](../Smart.Data.Accessor.Generator/AccessorModelBuilder.cs#L2397) | [NodeBuilder.Flush](../Smart.Data.Accessor.Generator/Sql/Nodes/NodeBuilder.cs#L99)<br>[NodeBuilder.TrimBodyEdges](../Smart.Data.Accessor.Generator/Sql/Nodes/NodeBuilder.cs#L161)<br>[NodeBuilder.ParseComment](../Smart.Data.Accessor.Generator/Sql/Nodes/NodeBuilder.cs#L192) | [詳細3 §5](#sql-section-5) |
 | [NodeBuilder.TrimBodyEdges](../Smart.Data.Accessor.Generator/Sql/Nodes/NodeBuilder.cs#L161)<br>L161–L190 | [NodeBuilder.Build](../Smart.Data.Accessor.Generator/Sql/Nodes/NodeBuilder.cs#L120) | — | [詳細3 §5.1](#sql-section-5-1) |
 | [NodeBuilder.ParseComment](../Smart.Data.Accessor.Generator/Sql/Nodes/NodeBuilder.cs#L192)<br>L192–L239 | [NodeBuilder.Build](../Smart.Data.Accessor.Generator/Sql/Nodes/NodeBuilder.cs#L120) | [NodeBuilder.AddPragmaNode](../Smart.Data.Accessor.Generator/Sql/Nodes/NodeBuilder.cs#L108)<br>[NodeBuilder.AddBody](../Smart.Data.Accessor.Generator/Sql/Nodes/NodeBuilder.cs#L114)<br>[NodeBuilder.SkipToken](../Smart.Data.Accessor.Generator/Sql/Nodes/NodeBuilder.cs#L241) | [詳細3 §5.1](#sql-section-5-1) |
 | [NodeBuilder.SkipToken](../Smart.Data.Accessor.Generator/Sql/Nodes/NodeBuilder.cs#L241)<br>L241–L273 | [NodeBuilder.ParseComment](../Smart.Data.Accessor.Generator/Sql/Nodes/NodeBuilder.cs#L192) | [NodeBuilder.NextToken](../Smart.Data.Accessor.Generator/Sql/Nodes/NodeBuilder.cs#L97) | [詳細3 §5.1](#sql-section-5-1) |
@@ -3136,7 +3191,7 @@ Source Generatorの入口、デリゲートによる結合、生成される呼�
 | 定義と行 | 直接の呼び出し元 | 直接の呼び出し先 | 解説 |
 | --- | --- | --- | --- |
 | [SqlTokenizer.SqlTokenizer](../Smart.Data.Accessor.Generator/Sql/SqlTokenizer.cs#L15)<br>L15–L18 | — | — | [詳細3 §4](#sql-section-4) |
-| [SqlTokenizer.Tokenize](../Smart.Data.Accessor.Generator/Sql/SqlTokenizer.cs#L20)<br>L20–L36 | [AccessorModelBuilder.BuildSqlEmitCode](../Smart.Data.Accessor.Generator/AccessorModelBuilder.cs#L2424) | [SqlTokenizer.Normalize](../Smart.Data.Accessor.Generator/Sql/SqlTokenizer.cs#L39)<br>[SqlTokenizer.Peek2Chars](../Smart.Data.Accessor.Generator/Sql/SqlTokenizer.cs#L114)<br>[SqlTokenizer.Peek1Chars](../Smart.Data.Accessor.Generator/Sql/SqlTokenizer.cs#L192) | [詳細3 §4](#sql-section-4) |
+| [SqlTokenizer.Tokenize](../Smart.Data.Accessor.Generator/Sql/SqlTokenizer.cs#L20)<br>L20–L36 | [AccessorModelBuilder.BuildSqlEmitCode](../Smart.Data.Accessor.Generator/AccessorModelBuilder.cs#L2397) | [SqlTokenizer.Normalize](../Smart.Data.Accessor.Generator/Sql/SqlTokenizer.cs#L39)<br>[SqlTokenizer.Peek2Chars](../Smart.Data.Accessor.Generator/Sql/SqlTokenizer.cs#L114)<br>[SqlTokenizer.Peek1Chars](../Smart.Data.Accessor.Generator/Sql/SqlTokenizer.cs#L192) | [詳細3 §4](#sql-section-4) |
 | [SqlTokenizer.Normalize](../Smart.Data.Accessor.Generator/Sql/SqlTokenizer.cs#L39)<br>L39–L101 | [SqlTokenizer.Tokenize](../Smart.Data.Accessor.Generator/Sql/SqlTokenizer.cs#L20) | [SqlTokenizer.TryFindLastTokenTypeWithoutComment（local）](../Smart.Data.Accessor.Generator/Sql/SqlTokenizer.cs#L87) | [詳細3 §4.2](#sql-section-4-2) |
 | [SqlTokenizer.TryFindLastTokenTypeWithoutComment（local）](../Smart.Data.Accessor.Generator/Sql/SqlTokenizer.cs#L87)<br>L87–L100 | [SqlTokenizer.Normalize](../Smart.Data.Accessor.Generator/Sql/SqlTokenizer.cs#L39) | — | [詳細3 §4.2](#sql-section-4-2) |
 | [SqlTokenizer.AddToken](../Smart.Data.Accessor.Generator/Sql/SqlTokenizer.cs#L103)<br>L103–L112 | [SqlTokenizer.Peek2Chars](../Smart.Data.Accessor.Generator/Sql/SqlTokenizer.cs#L114)<br>[SqlTokenizer.Peek1Chars](../Smart.Data.Accessor.Generator/Sql/SqlTokenizer.cs#L192) | — | [詳細3 §4](#sql-section-4) |
@@ -3162,7 +3217,7 @@ Source Generatorの入口、デリゲートによる結合、生成される呼�
 
 | 定義と行 | 直接の呼び出し元 | 直接の呼び出し先 | 解説 |
 | --- | --- | --- | --- |
-| [SqlTokenNormalizer.Normalize](../Smart.Data.Accessor.Generator/Sql/SqlTokenNormalizer.cs#L7)<br>L7–L68 | [AccessorModelBuilder.BuildSqlEmitCode](../Smart.Data.Accessor.Generator/AccessorModelBuilder.cs#L2424) | [SqlTokenNormalizer.TryFindLastTokenTypeWithoutComment（local）](../Smart.Data.Accessor.Generator/Sql/SqlTokenNormalizer.cs#L54) | [詳細3 §4.2](#sql-section-4-2) |
+| [SqlTokenNormalizer.Normalize](../Smart.Data.Accessor.Generator/Sql/SqlTokenNormalizer.cs#L7)<br>L7–L68 | [AccessorModelBuilder.BuildSqlEmitCode](../Smart.Data.Accessor.Generator/AccessorModelBuilder.cs#L2397) | [SqlTokenNormalizer.TryFindLastTokenTypeWithoutComment（local）](../Smart.Data.Accessor.Generator/Sql/SqlTokenNormalizer.cs#L54) | [詳細3 §4.2](#sql-section-4-2) |
 | [SqlTokenNormalizer.TryFindLastTokenTypeWithoutComment（local）](../Smart.Data.Accessor.Generator/Sql/SqlTokenNormalizer.cs#L54)<br>L54–L67 | [SqlTokenNormalizer.Normalize](../Smart.Data.Accessor.Generator/Sql/SqlTokenNormalizer.cs#L7) | — | [詳細3 §4.2](#sql-section-4-2) |
 
 ### Smart.Data.Accessor.Generator/Sql/Token.cs
@@ -3173,13 +3228,22 @@ Source Generatorの入口、デリゲートによる結合、生成される呼�
 | --- | --- | --- | --- |
 | [Token.Token](../Smart.Data.Accessor.Generator/Sql/Token.cs#L9)<br>L9–L13 | — | — | [詳細6 §10](#reference-section-10) |
 
+### Smart.Data.Accessor.Generator/ValueBindingDiagnostics.cs
+
+[処理の解説](#model)。
+
+| 定義と行 | 直接の呼び出し元 | 直接の呼び出し先 | 解説 |
+| --- | --- | --- | --- |
+| [ValueBindingDiagnostics.Report](../Smart.Data.Accessor.Generator/ValueBindingDiagnostics.cs#L13)<br>L13–L33 | [AccessorModelBuilder.BuildAccessorModel](../Smart.Data.Accessor.Generator/AccessorModelBuilder.cs#L321)<br>[AccessorModelBuilder.BuildPocoProperties](../Smart.Data.Accessor.Generator/AccessorModelBuilder.cs#L2233)<br>[AccessorModelBuilder.BuildMemberBindings](../Smart.Data.Accessor.Generator/AccessorModelBuilder.cs#L2295)<br>[ValueBindingDiagnostics.ResolveConverter](../Smart.Data.Accessor.Generator/ValueBindingDiagnostics.cs#L35) | — | [詳細2 §8](#model-section-8) |
+| [ValueBindingDiagnostics.ResolveConverter](../Smart.Data.Accessor.Generator/ValueBindingDiagnostics.cs#L35)<br>L35–L48 | [AccessorModelBuilder.BuildAccessorModel](../Smart.Data.Accessor.Generator/AccessorModelBuilder.cs#L321)<br>[AccessorModelBuilder.ResolveConverterBinding（local）](../Smart.Data.Accessor.Generator/AccessorModelBuilder.cs#L1792) | [ValueBindingDiagnostics.Report](../Smart.Data.Accessor.Generator/ValueBindingDiagnostics.cs#L13)<br>[ValueBindingResolver.ResolveConverter](../Smart.Data.Accessor.Shared/Helpers/ValueBindingResolver.cs#L174) | [詳細2 §8](#model-section-8) |
+
 ### Smart.Data.Accessor.Shared/Builders/ClassScanner.cs
 
 [処理の解説](#builders)。
 
 | 定義と行 | 直接の呼び出し元 | 直接の呼び出し先 | 解説 |
 | --- | --- | --- | --- |
-| [ClassScanner.ResolveClass](../Smart.Data.Accessor.Shared/Builders/ClassScanner.cs#L22)<br>L22–L45 | [StandardModelBuilder.Build](../Smart.Data.Accessor.Generator/Builders/StandardModelBuilder.cs#L29) | [ClassScanner.ResolveBindMarker](../Smart.Data.Accessor.Shared/Builders/ClassScanner.cs#L112)<br>[MappingAttributeHelper.ResolveProfile](../Smart.Data.Accessor.Shared/Helpers/MappingAttributeHelper.cs#L15)<br>[MappingAttributeHelper.BuildTypeMapLookup](../Smart.Data.Accessor.Shared/Helpers/MappingAttributeHelper.cs#L29)<br>[NamingAttributeHelper.Resolve](../Smart.Data.Accessor.Shared/Helpers/NamingAttributeHelper.cs#L13) | [詳細5 §3](#builders-section-3) |
+| [ClassScanner.ResolveClass](../Smart.Data.Accessor.Shared/Builders/ClassScanner.cs#L22)<br>L22–L45 | [StandardModelBuilder.Build](../Smart.Data.Accessor.Generator/Builders/StandardModelBuilder.cs#L29) | [ClassScanner.ResolveBindMarker](../Smart.Data.Accessor.Shared/Builders/ClassScanner.cs#L112)<br>[MappingAttributeHelper.ResolveProfile](../Smart.Data.Accessor.Shared/Helpers/MappingAttributeHelper.cs#L12)<br>[MappingAttributeHelper.BuildTypeMapLookup](../Smart.Data.Accessor.Shared/Helpers/MappingAttributeHelper.cs#L26)<br>[NamingAttributeHelper.Resolve](../Smart.Data.Accessor.Shared/Helpers/NamingAttributeHelper.cs#L13) | [詳細5 §3](#builders-section-3) |
 | [ClassScanner.EnumerateMethods](../Smart.Data.Accessor.Shared/Builders/ClassScanner.cs#L47)<br>L47–L110 | [StandardModelBuilder.Build](../Smart.Data.Accessor.Generator/Builders/StandardModelBuilder.cs#L29) | [ClassScanner.ResolveBindMarker](../Smart.Data.Accessor.Shared/Builders/ClassScanner.cs#L112)<br>[NamingAttributeHelper.Resolve](../Smart.Data.Accessor.Shared/Helpers/NamingAttributeHelper.cs#L13) | [詳細5 §3](#builders-section-3) |
 | [ClassScanner.ResolveBindMarker](../Smart.Data.Accessor.Shared/Builders/ClassScanner.cs#L112)<br>L112–L124 | [ClassScanner.ResolveClass](../Smart.Data.Accessor.Shared/Builders/ClassScanner.cs#L22)<br>[ClassScanner.EnumerateMethods](../Smart.Data.Accessor.Shared/Builders/ClassScanner.cs#L47) | — | [詳細5 §3](#builders-section-3) |
 
@@ -3189,16 +3253,8 @@ Source Generatorの入口、デリゲートによる結合、生成される呼�
 
 | 定義と行 | 直接の呼び出し元 | 直接の呼び出し先 | 解説 |
 | --- | --- | --- | --- |
-| [ColumnFlagsExtensions.IsKey](../Smart.Data.Accessor.Shared/Builders/ColumnBinding.cs#L34)<br>L34–L34 | [StandardModelBuilder.BuildUpdate](../Smart.Data.Accessor.Generator/Builders/StandardModelBuilder.cs#L60)<br>[StandardModelBuilder.BuildDelete](../Smart.Data.Accessor.Generator/Builders/StandardModelBuilder.cs#L75)<br>[StandardModelBuilder.BuildSelectSingle](../Smart.Data.Accessor.Generator/Builders/StandardModelBuilder.cs#L99)<br>[StandardSourceBuilder.EmitUpdate](../Smart.Data.Accessor.Generator/Builders/StandardSourceBuilder.cs#L76)<br>[StandardSourceBuilder.EmitDelete](../Smart.Data.Accessor.Generator/Builders/StandardSourceBuilder.cs#L125)<br>[StandardSourceBuilder.EmitSelectSingle](../Smart.Data.Accessor.Generator/Builders/StandardSourceBuilder.cs#L190) | — | [詳細5 §7](#builders-section-7) |
-| [ColumnFlagsExtensions.IsDatabaseManaged](../Smart.Data.Accessor.Shared/Builders/ColumnBinding.cs#L36)<br>L36–L36 | [StandardSourceBuilder.EmitInsert](../Smart.Data.Accessor.Generator/Builders/StandardSourceBuilder.cs#L46)<br>[StandardSourceBuilder.EmitUpdate](../Smart.Data.Accessor.Generator/Builders/StandardSourceBuilder.cs#L76) | — | [詳細5 §7](#builders-section-7) |
-
-### Smart.Data.Accessor.Shared/Builders/MappingResolver.cs
-
-[処理の解説](#builders)。
-
-| 定義と行 | 直接の呼び出し元 | 直接の呼び出し先 | 解説 |
-| --- | --- | --- | --- |
-| [MappingResolver.ResolveTypeHandler](../Smart.Data.Accessor.Shared/Builders/MappingResolver.cs#L11)<br>L11–L30 | [MethodResolver.ResolveColumn](../Smart.Data.Accessor.Shared/Builders/MethodResolver.cs#L120) | [ConverterScopeHelper.TryGetHandlerConverter](../Smart.Data.Accessor.Shared/Helpers/ConverterScopeHelper.cs#L19)<br>[ConverterScopeHelper.FindTypeKeyedConverter](../Smart.Data.Accessor.Shared/Helpers/ConverterScopeHelper.cs#L53) | [詳細5 §4.2](#builders-section-4-2) |
+| [ColumnFlagsExtensions.IsKey](../Smart.Data.Accessor.Shared/Builders/ColumnBinding.cs#L25)<br>L25–L25 | [StandardModelBuilder.BuildUpdate](../Smart.Data.Accessor.Generator/Builders/StandardModelBuilder.cs#L60)<br>[StandardModelBuilder.BuildDelete](../Smart.Data.Accessor.Generator/Builders/StandardModelBuilder.cs#L75)<br>[StandardModelBuilder.BuildSelectSingle](../Smart.Data.Accessor.Generator/Builders/StandardModelBuilder.cs#L99)<br>[StandardSourceBuilder.EmitUpdate](../Smart.Data.Accessor.Generator/Builders/StandardSourceBuilder.cs#L76) | — | [詳細5 §7](#builders-section-7) |
+| [ColumnFlagsExtensions.IsDatabaseManaged](../Smart.Data.Accessor.Shared/Builders/ColumnBinding.cs#L27)<br>L27–L27 | [StandardSourceBuilder.EmitInsert](../Smart.Data.Accessor.Generator/Builders/StandardSourceBuilder.cs#L46)<br>[StandardSourceBuilder.EmitUpdate](../Smart.Data.Accessor.Generator/Builders/StandardSourceBuilder.cs#L76) | — | [詳細5 §7](#builders-section-7) |
 
 ### Smart.Data.Accessor.Shared/Builders/MethodResolver.cs
 
@@ -3206,13 +3262,17 @@ Source Generatorの入口、デリゲートによる結合、生成される呼�
 
 | 定義と行 | 直接の呼び出し元 | 直接の呼び出し先 | 解説 |
 | --- | --- | --- | --- |
-| [MethodResolver.Resolve](../Smart.Data.Accessor.Shared/Builders/MethodResolver.cs#L17)<br>L17–L82 | [StandardModelBuilder.Build](../Smart.Data.Accessor.Generator/Builders/StandardModelBuilder.cs#L29) | [MethodResolver.ResolveValueParam](../Smart.Data.Accessor.Shared/Builders/MethodResolver.cs#L84)<br>[MethodResolver.ResolveColumn](../Smart.Data.Accessor.Shared/Builders/MethodResolver.cs#L120)<br>[MethodResolver.ReadEntityColumns](../Smart.Data.Accessor.Shared/Builders/MethodResolver.cs#L206)<br>[MethodResolver.EntityTableName](../Smart.Data.Accessor.Shared/Builders/MethodResolver.cs#L244)<br>[MethodResolver.HasAttribute](../Smart.Data.Accessor.Shared/Builders/MethodResolver.cs#L251)<br>[NameConverter.Convert](../Smart.Data.Accessor.Shared/Helpers/NameConverter.cs#L16) | [詳細5 §4](#builders-section-4) |
-| [MethodResolver.ResolveValueParam](../Smart.Data.Accessor.Shared/Builders/MethodResolver.cs#L84)<br>L84–L118 | [MethodResolver.Resolve](../Smart.Data.Accessor.Shared/Builders/MethodResolver.cs#L17) | [MethodResolver.ColumnName](../Smart.Data.Accessor.Shared/Builders/MethodResolver.cs#L237)<br>[MethodResolver.HasAttribute](../Smart.Data.Accessor.Shared/Builders/MethodResolver.cs#L251)<br>[MappingAttributeHelper.TryGetTypeMap](../Smart.Data.Accessor.Shared/Helpers/MappingAttributeHelper.cs#L111)<br>[MappingAttributeHelper.ResolveParameterDbType](../Smart.Data.Accessor.Shared/Helpers/MappingAttributeHelper.cs#L119) | [詳細5 §4.1](#builders-section-4-1) |
-| [MethodResolver.ResolveColumn](../Smart.Data.Accessor.Shared/Builders/MethodResolver.cs#L120)<br>L120–L202 | [MethodResolver.Resolve](../Smart.Data.Accessor.Shared/Builders/MethodResolver.cs#L17) | [MappingResolver.ResolveTypeHandler](../Smart.Data.Accessor.Shared/Builders/MappingResolver.cs#L11)<br>[ConverterScopeHelper.TryGetConverterTypes](../Smart.Data.Accessor.Shared/Helpers/ConverterScopeHelper.cs#L68)<br>[EnumValueHelper.ToText](../Smart.Data.Accessor.Shared/Helpers/EnumValueHelper.cs#L44)<br>[MappingAttributeHelper.FindUndefinedDbType](../Smart.Data.Accessor.Shared/Helpers/MappingAttributeHelper.cs#L97)<br>[MappingAttributeHelper.TryGetTypeMap](../Smart.Data.Accessor.Shared/Helpers/MappingAttributeHelper.cs#L111)<br>[MappingAttributeHelper.ResolvePropertyDbType](../Smart.Data.Accessor.Shared/Helpers/MappingAttributeHelper.cs#L117) | [詳細5 §4.2](#builders-section-4-2) |
-| [MethodResolver.ReadEntityColumns](../Smart.Data.Accessor.Shared/Builders/MethodResolver.cs#L206)<br>L206–L233 | [MethodResolver.Resolve](../Smart.Data.Accessor.Shared/Builders/MethodResolver.cs#L17) | [ColumnAttributeHelper.Read](../Smart.Data.Accessor.Shared/Helpers/ColumnAttributeHelper.cs#L14)<br>[EntityPropertyHelper.GetInstanceProperties](../Smart.Data.Accessor.Shared/Helpers/EntityPropertyHelper.cs#L7) | [詳細5 §4.2](#builders-section-4-2) |
-| [MethodResolver.ColumnName](../Smart.Data.Accessor.Shared/Builders/MethodResolver.cs#L237)<br>L237–L240 | [MethodResolver.ResolveValueParam](../Smart.Data.Accessor.Shared/Builders/MethodResolver.cs#L84) | [NameConverter.Convert](../Smart.Data.Accessor.Shared/Helpers/NameConverter.cs#L16) | [詳細5 §4](#builders-section-4) |
-| [MethodResolver.EntityTableName](../Smart.Data.Accessor.Shared/Builders/MethodResolver.cs#L244)<br>L244–L247 | [MethodResolver.Resolve](../Smart.Data.Accessor.Shared/Builders/MethodResolver.cs#L17) | — | [詳細5 §4](#builders-section-4) |
-| [MethodResolver.HasAttribute](../Smart.Data.Accessor.Shared/Builders/MethodResolver.cs#L251)<br>L251–L252 | [MethodResolver.Resolve](../Smart.Data.Accessor.Shared/Builders/MethodResolver.cs#L17)<br>[MethodResolver.ResolveValueParam](../Smart.Data.Accessor.Shared/Builders/MethodResolver.cs#L84) | — | [詳細5 §4.1](#builders-section-4-1) |
+| [MethodResolver.Resolve](../Smart.Data.Accessor.Shared/Builders/MethodResolver.cs#L17)<br>L17–L81 | [StandardModelBuilder.Build](../Smart.Data.Accessor.Generator/Builders/StandardModelBuilder.cs#L29) | [MethodResolver.ResolveValueParams](../Smart.Data.Accessor.Shared/Builders/MethodResolver.cs#L83)<br>[MethodResolver.ResolveColumn](../Smart.Data.Accessor.Shared/Builders/MethodResolver.cs#L153)<br>[MethodResolver.ReadEntityColumns](../Smart.Data.Accessor.Shared/Builders/MethodResolver.cs#L213)<br>[MethodResolver.EntityTableName](../Smart.Data.Accessor.Shared/Builders/MethodResolver.cs#L251)<br>[MethodResolver.HasAttribute](../Smart.Data.Accessor.Shared/Builders/MethodResolver.cs#L258)<br>[NameConverter.Convert](../Smart.Data.Accessor.Shared/Helpers/NameConverter.cs#L16) | [詳細5 §4](#builders-section-4) |
+| [MethodResolver.ResolveValueParams](../Smart.Data.Accessor.Shared/Builders/MethodResolver.cs#L83)<br>L83–L136 | [MethodResolver.Resolve](../Smart.Data.Accessor.Shared/Builders/MethodResolver.cs#L17) | [MethodResolver.FindColumn](../Smart.Data.Accessor.Shared/Builders/MethodResolver.cs#L138)<br>[MethodResolver.IsSameValueType](../Smart.Data.Accessor.Shared/Builders/MethodResolver.cs#L150)<br>[MethodResolver.ColumnName](../Smart.Data.Accessor.Shared/Builders/MethodResolver.cs#L244)<br>[MethodResolver.HasAttribute](../Smart.Data.Accessor.Shared/Builders/MethodResolver.cs#L258)<br>[ValueBindingResolver.Resolve](../Smart.Data.Accessor.Shared/Helpers/ValueBindingResolver.cs#L17)<br>[ValueBindingResolver.HasValueAttributes](../Smart.Data.Accessor.Shared/Helpers/ValueBindingResolver.cs#L121) | [詳細5 §4.1](#builders-section-4-1) |
+| [MethodResolver.FindColumn](../Smart.Data.Accessor.Shared/Builders/MethodResolver.cs#L138)<br>L138–L148 | [MethodResolver.ResolveValueParams](../Smart.Data.Accessor.Shared/Builders/MethodResolver.cs#L83) | — | [詳細5 §4.1](#builders-section-4-1) |
+| [MethodResolver.IsSameValueType](../Smart.Data.Accessor.Shared/Builders/MethodResolver.cs#L150)<br>L150–L151 | [MethodResolver.ResolveValueParams](../Smart.Data.Accessor.Shared/Builders/MethodResolver.cs#L83) | [ConverterScopeHelper.UnwrapNullable](../Smart.Data.Accessor.Shared/Helpers/ConverterScopeHelper.cs#L83) | [詳細5 §4.1](#builders-section-4-1) |
+| [MethodResolver.ResolveColumn](../Smart.Data.Accessor.Shared/Builders/MethodResolver.cs#L153)<br>L153–L194 | [MethodResolver.Resolve](../Smart.Data.Accessor.Shared/Builders/MethodResolver.cs#L17) | [MethodResolver.IsConverterProblem](../Smart.Data.Accessor.Shared/Builders/MethodResolver.cs#L196)<br>[MethodResolver.ToDiagnostic](../Smart.Data.Accessor.Shared/Builders/MethodResolver.cs#L199)<br>[MappingAttributeHelper.TryGetTypeMap](../Smart.Data.Accessor.Shared/Helpers/MappingAttributeHelper.cs#L94)<br>[ValueBindingResolver.Resolve](../Smart.Data.Accessor.Shared/Helpers/ValueBindingResolver.cs#L17) | [詳細5 §4.2](#builders-section-4-2) |
+| [MethodResolver.IsConverterProblem](../Smart.Data.Accessor.Shared/Builders/MethodResolver.cs#L196)<br>L196–L197 | [MethodResolver.ResolveColumn](../Smart.Data.Accessor.Shared/Builders/MethodResolver.cs#L153) | — | [詳細5 §4.2](#builders-section-4-2) |
+| [MethodResolver.ToDiagnostic](../Smart.Data.Accessor.Shared/Builders/MethodResolver.cs#L199)<br>L199–L209 | [MethodResolver.ResolveColumn](../Smart.Data.Accessor.Shared/Builders/MethodResolver.cs#L153) | — | [詳細5 §4.2](#builders-section-4-2) |
+| [MethodResolver.ReadEntityColumns](../Smart.Data.Accessor.Shared/Builders/MethodResolver.cs#L213)<br>L213–L240 | [MethodResolver.Resolve](../Smart.Data.Accessor.Shared/Builders/MethodResolver.cs#L17) | [ColumnAttributeHelper.Read](../Smart.Data.Accessor.Shared/Helpers/ColumnAttributeHelper.cs#L14)<br>[EntityPropertyHelper.GetInstanceProperties](../Smart.Data.Accessor.Shared/Helpers/EntityPropertyHelper.cs#L7) | [詳細5 §4.2](#builders-section-4-2) |
+| [MethodResolver.ColumnName](../Smart.Data.Accessor.Shared/Builders/MethodResolver.cs#L244)<br>L244–L247 | [MethodResolver.ResolveValueParams](../Smart.Data.Accessor.Shared/Builders/MethodResolver.cs#L83) | [NameConverter.Convert](../Smart.Data.Accessor.Shared/Helpers/NameConverter.cs#L16) | [詳細5 §4](#builders-section-4) |
+| [MethodResolver.EntityTableName](../Smart.Data.Accessor.Shared/Builders/MethodResolver.cs#L251)<br>L251–L254 | [MethodResolver.Resolve](../Smart.Data.Accessor.Shared/Builders/MethodResolver.cs#L17) | — | [詳細5 §4](#builders-section-4) |
+| [MethodResolver.HasAttribute](../Smart.Data.Accessor.Shared/Builders/MethodResolver.cs#L258)<br>L258–L259 | [MethodResolver.Resolve](../Smart.Data.Accessor.Shared/Builders/MethodResolver.cs#L17)<br>[MethodResolver.ResolveValueParams](../Smart.Data.Accessor.Shared/Builders/MethodResolver.cs#L83) | — | [詳細5 §4.1](#builders-section-4-1) |
 
 ### Smart.Data.Accessor.Shared/Builders/ParameterBinding.cs
 
@@ -3220,8 +3280,8 @@ Source Generatorの入口、デリゲートによる結合、生成される呼�
 
 | 定義と行 | 直接の呼び出し元 | 直接の呼び出し先 | 解説 |
 | --- | --- | --- | --- |
-| [ParameterFlagsExtensions.IsLimit](../Smart.Data.Accessor.Shared/Builders/ParameterBinding.cs#L29)<br>L29–L29 | [StandardSourceBuilder.EmitSelect](../Smart.Data.Accessor.Generator/Builders/StandardSourceBuilder.cs#L154)<br>[SqlEmit.BindParams](../Smart.Data.Accessor.Shared/Builders/SqlEmit.cs#L32) | — | [詳細5 §7](#builders-section-7) |
-| [ParameterFlagsExtensions.IsOffset](../Smart.Data.Accessor.Shared/Builders/ParameterBinding.cs#L31)<br>L31–L31 | [StandardSourceBuilder.EmitSelect](../Smart.Data.Accessor.Generator/Builders/StandardSourceBuilder.cs#L154)<br>[SqlEmit.BindParams](../Smart.Data.Accessor.Shared/Builders/SqlEmit.cs#L32) | — | [詳細5 §7](#builders-section-7) |
+| [ParameterFlagsExtensions.IsLimit](../Smart.Data.Accessor.Shared/Builders/ParameterBinding.cs#L28)<br>L28–L28 | [StandardSourceBuilder.EmitSelect](../Smart.Data.Accessor.Generator/Builders/StandardSourceBuilder.cs#L152)<br>[SqlEmit.BindParams](../Smart.Data.Accessor.Shared/Builders/SqlEmit.cs#L32) | — | [詳細5 §7](#builders-section-7) |
+| [ParameterFlagsExtensions.IsOffset](../Smart.Data.Accessor.Shared/Builders/ParameterBinding.cs#L30)<br>L30–L30 | [StandardSourceBuilder.EmitSelect](../Smart.Data.Accessor.Generator/Builders/StandardSourceBuilder.cs#L152)<br>[SqlEmit.BindParams](../Smart.Data.Accessor.Shared/Builders/SqlEmit.cs#L32) | — | [詳細5 §7](#builders-section-7) |
 
 ### Smart.Data.Accessor.Shared/Builders/SourceOutput.cs
 
@@ -3239,13 +3299,11 @@ Source Generatorの入口、デリゲートによる結合、生成される呼�
 | --- | --- | --- | --- |
 | [SqlEmit.OpenMethod](../Smart.Data.Accessor.Shared/Builders/SqlEmit.cs#L15)<br>L15–L28 | [StandardSourceBuilder.EmitMethod](../Smart.Data.Accessor.Generator/Builders/StandardSourceBuilder.cs#L14) | — | [詳細5 §7](#builders-section-7) |
 | [SqlEmit.CloseMethod](../Smart.Data.Accessor.Shared/Builders/SqlEmit.cs#L30)<br>L30–L30 | [StandardSourceBuilder.EmitMethod](../Smart.Data.Accessor.Generator/Builders/StandardSourceBuilder.cs#L14) | — | [詳細5 §7](#builders-section-7) |
-| [SqlEmit.BindParams](../Smart.Data.Accessor.Shared/Builders/SqlEmit.cs#L32)<br>L32–L33 | [StandardSourceBuilder.EmitInsert](../Smart.Data.Accessor.Generator/Builders/StandardSourceBuilder.cs#L46)<br>[StandardSourceBuilder.EmitDelete](../Smart.Data.Accessor.Generator/Builders/StandardSourceBuilder.cs#L125)<br>[StandardSourceBuilder.EmitSelectSingle](../Smart.Data.Accessor.Generator/Builders/StandardSourceBuilder.cs#L190) | [ParameterFlagsExtensions.IsLimit](../Smart.Data.Accessor.Shared/Builders/ParameterBinding.cs#L29)<br>[ParameterFlagsExtensions.IsOffset](../Smart.Data.Accessor.Shared/Builders/ParameterBinding.cs#L31) | [詳細5 §7](#builders-section-7) |
-| [SqlEmit.EmitCommandText](../Smart.Data.Accessor.Shared/Builders/SqlEmit.cs#L35)<br>L35–L36 | [StandardSourceBuilder.EmitMethod](../Smart.Data.Accessor.Generator/Builders/StandardSourceBuilder.cs#L14)<br>[StandardSourceBuilder.EmitInsert](../Smart.Data.Accessor.Generator/Builders/StandardSourceBuilder.cs#L46)<br>[StandardSourceBuilder.EmitUpdate](../Smart.Data.Accessor.Generator/Builders/StandardSourceBuilder.cs#L76)<br>[StandardSourceBuilder.EmitDelete](../Smart.Data.Accessor.Generator/Builders/StandardSourceBuilder.cs#L125)<br>[StandardSourceBuilder.EmitSelect](../Smart.Data.Accessor.Generator/Builders/StandardSourceBuilder.cs#L154)<br>[StandardSourceBuilder.EmitSelectSingle](../Smart.Data.Accessor.Generator/Builders/StandardSourceBuilder.cs#L190) | [CodeExpressionHelper.StringLiteral](../Smart.Data.Accessor.Shared/Helpers/CodeExpressionHelper.cs#L31) | [詳細5 §7](#builders-section-7) |
-| [SqlEmit.EmitColumnParameter](../Smart.Data.Accessor.Shared/Builders/SqlEmit.cs#L38)<br>L38–L59 | [StandardSourceBuilder.EmitInsert](../Smart.Data.Accessor.Generator/Builders/StandardSourceBuilder.cs#L46)<br>[StandardSourceBuilder.EmitUpdate](../Smart.Data.Accessor.Generator/Builders/StandardSourceBuilder.cs#L76) | [SqlEmit.ColumnValueArg](../Smart.Data.Accessor.Shared/Builders/SqlEmit.cs#L61)<br>[CodeExpressionHelper.AddInParameterConverter](../Smart.Data.Accessor.Shared/Helpers/CodeExpressionHelper.cs#L12)<br>[CodeExpressionHelper.DbTypeSizeArgs](../Smart.Data.Accessor.Shared/Helpers/CodeExpressionHelper.cs#L20)<br>[CodeExpressionHelper.StringLiteral](../Smart.Data.Accessor.Shared/Helpers/CodeExpressionHelper.cs#L31) | [詳細5 §7](#builders-section-7) |
-| [SqlEmit.ColumnValueArg](../Smart.Data.Accessor.Shared/Builders/SqlEmit.cs#L61)<br>L61–L64 | [SqlEmit.EmitColumnParameter](../Smart.Data.Accessor.Shared/Builders/SqlEmit.cs#L38) | [CodeExpressionHelper.EnumCastValue](../Smart.Data.Accessor.Shared/Helpers/CodeExpressionHelper.cs#L15) | [詳細5 §7](#builders-section-7) |
-| [SqlEmit.EmitValueParamBinding](../Smart.Data.Accessor.Shared/Builders/SqlEmit.cs#L66)<br>L66–L72 | [StandardSourceBuilder.EmitInsert](../Smart.Data.Accessor.Generator/Builders/StandardSourceBuilder.cs#L46)<br>[StandardSourceBuilder.EmitDelete](../Smart.Data.Accessor.Generator/Builders/StandardSourceBuilder.cs#L125)<br>[StandardSourceBuilder.EmitSelect](../Smart.Data.Accessor.Generator/Builders/StandardSourceBuilder.cs#L154)<br>[StandardSourceBuilder.EmitSelectSingle](../Smart.Data.Accessor.Generator/Builders/StandardSourceBuilder.cs#L190) | [SqlEmit.ValueParamArg](../Smart.Data.Accessor.Shared/Builders/SqlEmit.cs#L74)<br>[CodeExpressionHelper.DbTypeSizeArgs](../Smart.Data.Accessor.Shared/Helpers/CodeExpressionHelper.cs#L20)<br>[CodeExpressionHelper.StringLiteral](../Smart.Data.Accessor.Shared/Helpers/CodeExpressionHelper.cs#L31) | [詳細5 §7](#builders-section-7) |
-| [SqlEmit.ValueParamArg](../Smart.Data.Accessor.Shared/Builders/SqlEmit.cs#L74)<br>L74–L77 | [SqlEmit.EmitValueParamBinding](../Smart.Data.Accessor.Shared/Builders/SqlEmit.cs#L66) | [CodeExpressionHelper.EnumCastValue](../Smart.Data.Accessor.Shared/Helpers/CodeExpressionHelper.cs#L15) | [詳細5 §7](#builders-section-7) |
-| [SqlEmit.MemberAccess](../Smart.Data.Accessor.Shared/Builders/SqlEmit.cs#L79)<br>L79–L80 | [StandardSourceBuilder.EmitInsert](../Smart.Data.Accessor.Generator/Builders/StandardSourceBuilder.cs#L46)<br>[StandardSourceBuilder.EmitUpdate](../Smart.Data.Accessor.Generator/Builders/StandardSourceBuilder.cs#L76) | — | [詳細5 §7](#builders-section-7) |
+| [SqlEmit.BindParams](../Smart.Data.Accessor.Shared/Builders/SqlEmit.cs#L32)<br>L32–L33 | [StandardSourceBuilder.EmitInsert](../Smart.Data.Accessor.Generator/Builders/StandardSourceBuilder.cs#L46)<br>[StandardSourceBuilder.EmitDelete](../Smart.Data.Accessor.Generator/Builders/StandardSourceBuilder.cs#L125)<br>[StandardSourceBuilder.EmitSelectSingle](../Smart.Data.Accessor.Generator/Builders/StandardSourceBuilder.cs#L188) | [ParameterFlagsExtensions.IsLimit](../Smart.Data.Accessor.Shared/Builders/ParameterBinding.cs#L28)<br>[ParameterFlagsExtensions.IsOffset](../Smart.Data.Accessor.Shared/Builders/ParameterBinding.cs#L30) | [詳細5 §7](#builders-section-7) |
+| [SqlEmit.EmitCommandText](../Smart.Data.Accessor.Shared/Builders/SqlEmit.cs#L35)<br>L35–L36 | [StandardSourceBuilder.EmitMethod](../Smart.Data.Accessor.Generator/Builders/StandardSourceBuilder.cs#L14)<br>[StandardSourceBuilder.EmitInsert](../Smart.Data.Accessor.Generator/Builders/StandardSourceBuilder.cs#L46)<br>[StandardSourceBuilder.EmitUpdate](../Smart.Data.Accessor.Generator/Builders/StandardSourceBuilder.cs#L76)<br>[StandardSourceBuilder.EmitDelete](../Smart.Data.Accessor.Generator/Builders/StandardSourceBuilder.cs#L125)<br>[StandardSourceBuilder.EmitSelect](../Smart.Data.Accessor.Generator/Builders/StandardSourceBuilder.cs#L152)<br>[StandardSourceBuilder.EmitSelectSingle](../Smart.Data.Accessor.Generator/Builders/StandardSourceBuilder.cs#L188) | [CodeExpressionHelper.StringLiteral](../Smart.Data.Accessor.Shared/Helpers/CodeExpressionHelper.cs#L60) | [詳細5 §7](#builders-section-7) |
+| [SqlEmit.EmitColumnParameter](../Smart.Data.Accessor.Shared/Builders/SqlEmit.cs#L38)<br>L38–L41 | [StandardSourceBuilder.EmitInsert](../Smart.Data.Accessor.Generator/Builders/StandardSourceBuilder.cs#L46)<br>[StandardSourceBuilder.EmitUpdate](../Smart.Data.Accessor.Generator/Builders/StandardSourceBuilder.cs#L76) | [CodeExpressionHelper.InParameter](../Smart.Data.Accessor.Shared/Helpers/CodeExpressionHelper.cs#L34)<br>[CodeExpressionHelper.StringLiteral](../Smart.Data.Accessor.Shared/Helpers/CodeExpressionHelper.cs#L60) | [詳細5 §7](#builders-section-7) |
+| [SqlEmit.EmitValueParamBinding](../Smart.Data.Accessor.Shared/Builders/SqlEmit.cs#L43)<br>L43–L46 | [StandardSourceBuilder.EmitInsert](../Smart.Data.Accessor.Generator/Builders/StandardSourceBuilder.cs#L46)<br>[StandardSourceBuilder.EmitDelete](../Smart.Data.Accessor.Generator/Builders/StandardSourceBuilder.cs#L125)<br>[StandardSourceBuilder.EmitSelect](../Smart.Data.Accessor.Generator/Builders/StandardSourceBuilder.cs#L152)<br>[StandardSourceBuilder.EmitSelectSingle](../Smart.Data.Accessor.Generator/Builders/StandardSourceBuilder.cs#L188) | [CodeExpressionHelper.InParameter](../Smart.Data.Accessor.Shared/Helpers/CodeExpressionHelper.cs#L34)<br>[CodeExpressionHelper.StringLiteral](../Smart.Data.Accessor.Shared/Helpers/CodeExpressionHelper.cs#L60) | [詳細5 §7](#builders-section-7) |
+| [SqlEmit.MemberAccess](../Smart.Data.Accessor.Shared/Builders/SqlEmit.cs#L48)<br>L48–L49 | [StandardSourceBuilder.EmitInsert](../Smart.Data.Accessor.Generator/Builders/StandardSourceBuilder.cs#L46)<br>[StandardSourceBuilder.EmitUpdate](../Smart.Data.Accessor.Generator/Builders/StandardSourceBuilder.cs#L76) | — | [詳細5 §7](#builders-section-7) |
 
 ### Smart.Data.Accessor.Shared/Helpers/CodeExpressionHelper.cs
 
@@ -3253,10 +3311,13 @@ Source Generatorの入口、デリゲートによる結合、生成される呼�
 
 | 定義と行 | 直接の呼び出し元 | 直接の呼び出し先 | 解説 |
 | --- | --- | --- | --- |
-| [CodeExpressionHelper.AddInParameterConverter](../Smart.Data.Accessor.Shared/Helpers/CodeExpressionHelper.cs#L12)<br>L12–L13 | [AccessorSourceBuilder.BuildInParameterCall](../Smart.Data.Accessor.Generator/AccessorSourceBuilder.cs#L17)<br>[AccessorSourceBuilder.BuildPocoInParameterCall](../Smart.Data.Accessor.Generator/AccessorSourceBuilder.cs#L58)<br>[NodeEmitter.Emit](../Smart.Data.Accessor.Generator/Sql/NodeEmitter.cs#L102)<br>[SqlEmit.EmitColumnParameter](../Smart.Data.Accessor.Shared/Builders/SqlEmit.cs#L38) | — | [詳細6 §8](#reference-section-8) |
-| [CodeExpressionHelper.EnumCastValue](../Smart.Data.Accessor.Shared/Helpers/CodeExpressionHelper.cs#L15)<br>L15–L18 | [AccessorSourceBuilder.BuildParameterValueExpression](../Smart.Data.Accessor.Generator/AccessorSourceBuilder.cs#L22)<br>[AccessorSourceBuilder.BuildPocoValueExpression](../Smart.Data.Accessor.Generator/AccessorSourceBuilder.cs#L40)<br>[NodeEmitter.Emit](../Smart.Data.Accessor.Generator/Sql/NodeEmitter.cs#L102)<br>[SqlEmit.ColumnValueArg](../Smart.Data.Accessor.Shared/Builders/SqlEmit.cs#L61)<br>[SqlEmit.ValueParamArg](../Smart.Data.Accessor.Shared/Builders/SqlEmit.cs#L74) | — | [詳細6 §8](#reference-section-8) |
-| [CodeExpressionHelper.DbTypeSizeArgs](../Smart.Data.Accessor.Shared/Helpers/CodeExpressionHelper.cs#L20)<br>L20–L29 | [AccessorSourceBuilder.EmitPocoPropertyParameter](../Smart.Data.Accessor.Generator/AccessorSourceBuilder.cs#L63)<br>[AccessorSourceBuilder.EmitDirectSqlSetup](../Smart.Data.Accessor.Generator/AccessorSourceBuilder.cs#L632)<br>[AccessorSourceBuilder.EmitProcedureSetup](../Smart.Data.Accessor.Generator/AccessorSourceBuilder.cs#L731)<br>[NodeEmitter.Emit](../Smart.Data.Accessor.Generator/Sql/NodeEmitter.cs#L102)<br>[SqlEmit.EmitColumnParameter](../Smart.Data.Accessor.Shared/Builders/SqlEmit.cs#L38)<br>[SqlEmit.EmitValueParamBinding](../Smart.Data.Accessor.Shared/Builders/SqlEmit.cs#L66) | — | [詳細6 §8](#reference-section-8) |
-| [CodeExpressionHelper.StringLiteral](../Smart.Data.Accessor.Shared/Helpers/CodeExpressionHelper.cs#L31)<br>L31–L60 | [AccessorSourceBuilder.EmitPocoPropertyParameter](../Smart.Data.Accessor.Generator/AccessorSourceBuilder.cs#L63)<br>[AccessorSourceBuilder.EmitMethod](../Smart.Data.Accessor.Generator/AccessorSourceBuilder.cs#L406)<br>[AccessorSourceBuilder.EmitDirectSqlSetup](../Smart.Data.Accessor.Generator/AccessorSourceBuilder.cs#L632)<br>[AccessorSourceBuilder.EmitProcedureSetup](../Smart.Data.Accessor.Generator/AccessorSourceBuilder.cs#L731)<br>[AccessorSourceBuilder.EmitHashMatchMethod](../Smart.Data.Accessor.Generator/AccessorSourceBuilder.cs#L1529)<br>[AccessorSourceBuilder.EmitDirectComparisonFromBody](../Smart.Data.Accessor.Generator/AccessorSourceBuilder.cs#L1590)<br>[NodeEmitter.Emit](../Smart.Data.Accessor.Generator/Sql/NodeEmitter.cs#L102)<br>[SqlEmit.EmitCommandText](../Smart.Data.Accessor.Shared/Builders/SqlEmit.cs#L35)<br>[SqlEmit.EmitColumnParameter](../Smart.Data.Accessor.Shared/Builders/SqlEmit.cs#L38)<br>[SqlEmit.EmitValueParamBinding](../Smart.Data.Accessor.Shared/Builders/SqlEmit.cs#L66) | — | [詳細6 §8](#reference-section-8) |
+| [CodeExpressionHelper.AddInParameterConverter](../Smart.Data.Accessor.Shared/Helpers/CodeExpressionHelper.cs#L12)<br>L12–L13 | [CodeExpressionHelper.InParameter](../Smart.Data.Accessor.Shared/Helpers/CodeExpressionHelper.cs#L34) | — | [詳細6 §8](#reference-section-8) |
+| [CodeExpressionHelper.EnumCastValue](../Smart.Data.Accessor.Shared/Helpers/CodeExpressionHelper.cs#L15)<br>L15–L18 | [CodeExpressionHelper.InParameter](../Smart.Data.Accessor.Shared/Helpers/CodeExpressionHelper.cs#L34)<br>[CodeExpressionHelper.ConvertedValue](../Smart.Data.Accessor.Shared/Helpers/CodeExpressionHelper.cs#L47) | — | [詳細6 §8](#reference-section-8) |
+| [CodeExpressionHelper.DbTypeSizeArgs](../Smart.Data.Accessor.Shared/Helpers/CodeExpressionHelper.cs#L20)<br>L20–L29 | [NodeEmitter.InParameters](../Smart.Data.Accessor.Generator/Sql/NodeEmitter.cs#L207)<br>[CodeExpressionHelper.InParameter](../Smart.Data.Accessor.Shared/Helpers/CodeExpressionHelper.cs#L34) | [CodeExpressionHelper.SizeArg](../Smart.Data.Accessor.Shared/Helpers/CodeExpressionHelper.cs#L31) | [詳細6 §8](#reference-section-8) |
+| [CodeExpressionHelper.SizeArg](../Smart.Data.Accessor.Shared/Helpers/CodeExpressionHelper.cs#L31)<br>L31–L32 | [CodeExpressionHelper.DbTypeSizeArgs](../Smart.Data.Accessor.Shared/Helpers/CodeExpressionHelper.cs#L20)<br>[CodeExpressionHelper.InParameter](../Smart.Data.Accessor.Shared/Helpers/CodeExpressionHelper.cs#L34) | — | [詳細6 §8](#reference-section-8) |
+| [CodeExpressionHelper.InParameter](../Smart.Data.Accessor.Shared/Helpers/CodeExpressionHelper.cs#L34)<br>L34–L45 | [AccessorSourceBuilder.EmitDirectedParameter](../Smart.Data.Accessor.Generator/AccessorSourceBuilder.cs#L17)<br>[NodeEmitter.Emit](../Smart.Data.Accessor.Generator/Sql/NodeEmitter.cs#L82)<br>[NodeEmitter.InParameters](../Smart.Data.Accessor.Generator/Sql/NodeEmitter.cs#L207)<br>[SqlEmit.EmitColumnParameter](../Smart.Data.Accessor.Shared/Builders/SqlEmit.cs#L38)<br>[SqlEmit.EmitValueParamBinding](../Smart.Data.Accessor.Shared/Builders/SqlEmit.cs#L43) | [CodeExpressionHelper.AddInParameterConverter](../Smart.Data.Accessor.Shared/Helpers/CodeExpressionHelper.cs#L12)<br>[CodeExpressionHelper.EnumCastValue](../Smart.Data.Accessor.Shared/Helpers/CodeExpressionHelper.cs#L15)<br>[CodeExpressionHelper.DbTypeSizeArgs](../Smart.Data.Accessor.Shared/Helpers/CodeExpressionHelper.cs#L20)<br>[CodeExpressionHelper.SizeArg](../Smart.Data.Accessor.Shared/Helpers/CodeExpressionHelper.cs#L31) | [詳細6 §8](#reference-section-8) |
+| [CodeExpressionHelper.ConvertedValue](../Smart.Data.Accessor.Shared/Helpers/CodeExpressionHelper.cs#L47)<br>L47–L58 | [AccessorSourceBuilder.EmitDirectedParameter](../Smart.Data.Accessor.Generator/AccessorSourceBuilder.cs#L17)<br>[NodeEmitter.Emit](../Smart.Data.Accessor.Generator/Sql/NodeEmitter.cs#L82) | [CodeExpressionHelper.EnumCastValue](../Smart.Data.Accessor.Shared/Helpers/CodeExpressionHelper.cs#L15) | [詳細6 §8](#reference-section-8) |
+| [CodeExpressionHelper.StringLiteral](../Smart.Data.Accessor.Shared/Helpers/CodeExpressionHelper.cs#L60)<br>L60–L89 | [AccessorSourceBuilder.EmitMethod](../Smart.Data.Accessor.Generator/AccessorSourceBuilder.cs#L375)<br>[AccessorSourceBuilder.EmitDirectSqlSetup](../Smart.Data.Accessor.Generator/AccessorSourceBuilder.cs#L639)<br>[AccessorSourceBuilder.EmitPocoProperties](../Smart.Data.Accessor.Generator/AccessorSourceBuilder.cs#L686)<br>[AccessorSourceBuilder.EmitProcedureSetup](../Smart.Data.Accessor.Generator/AccessorSourceBuilder.cs#L700)<br>[AccessorSourceBuilder.EmitHashMatchMethod](../Smart.Data.Accessor.Generator/AccessorSourceBuilder.cs#L1442)<br>[AccessorSourceBuilder.EmitDirectComparisonFromBody](../Smart.Data.Accessor.Generator/AccessorSourceBuilder.cs#L1503)<br>[NodeEmitter.Emit](../Smart.Data.Accessor.Generator/Sql/NodeEmitter.cs#L82)<br>[SqlEmit.EmitCommandText](../Smart.Data.Accessor.Shared/Builders/SqlEmit.cs#L35)<br>[SqlEmit.EmitColumnParameter](../Smart.Data.Accessor.Shared/Builders/SqlEmit.cs#L38)<br>[SqlEmit.EmitValueParamBinding](../Smart.Data.Accessor.Shared/Builders/SqlEmit.cs#L43) | — | [詳細6 §8](#reference-section-8) |
 
 ### Smart.Data.Accessor.Shared/Helpers/ColumnAttributeHelper.cs
 
@@ -3264,7 +3325,7 @@ Source Generatorの入口、デリゲートによる結合、生成される呼�
 
 | 定義と行 | 直接の呼び出し元 | 直接の呼び出し先 | 解説 |
 | --- | --- | --- | --- |
-| [ColumnAttributeHelper.Read](../Smart.Data.Accessor.Shared/Helpers/ColumnAttributeHelper.cs#L14)<br>L14–L41 | [AccessorModelBuilder.BuildColumnInfos](../Smart.Data.Accessor.Generator/AccessorModelBuilder.cs#L1733)<br>[MethodResolver.ReadEntityColumns](../Smart.Data.Accessor.Shared/Builders/MethodResolver.cs#L206) | [NameConverter.Convert](../Smart.Data.Accessor.Shared/Helpers/NameConverter.cs#L16) | [詳細6 §7.1](#reference-section-7-1) |
+| [ColumnAttributeHelper.Read](../Smart.Data.Accessor.Shared/Helpers/ColumnAttributeHelper.cs#L14)<br>L14–L41 | [AccessorModelBuilder.BuildColumnInfos](../Smart.Data.Accessor.Generator/AccessorModelBuilder.cs#L1780)<br>[MethodResolver.ReadEntityColumns](../Smart.Data.Accessor.Shared/Builders/MethodResolver.cs#L213) | [NameConverter.Convert](../Smart.Data.Accessor.Shared/Helpers/NameConverter.cs#L16) | [詳細6 §7.1](#reference-section-7-1) |
 
 ### Smart.Data.Accessor.Shared/Helpers/ConverterScopeHelper.cs
 
@@ -3272,13 +3333,13 @@ Source Generatorの入口、デリゲートによる結合、生成される呼�
 
 | 定義と行 | 直接の呼び出し元 | 直接の呼び出し先 | 解説 |
 | --- | --- | --- | --- |
-| [ConverterScopeHelper.TryGetHandlerConverter](../Smart.Data.Accessor.Shared/Helpers/ConverterScopeHelper.cs#L19)<br>L19–L38 | [MappingResolver.ResolveTypeHandler](../Smart.Data.Accessor.Shared/Builders/MappingResolver.cs#L11)<br>[ConverterScopeHelper.CollectHandlerConverters](../Smart.Data.Accessor.Shared/Helpers/ConverterScopeHelper.cs#L40) | — | [詳細6 §7.4](#reference-section-7-4) |
-| [ConverterScopeHelper.CollectHandlerConverters](../Smart.Data.Accessor.Shared/Helpers/ConverterScopeHelper.cs#L40)<br>L40–L51 | [ConverterResolver.Resolve](../Smart.Data.Accessor.Generator/ConverterResolver.cs#L21)<br>[ConverterScopeHelper.FindTypeKeyedConverter](../Smart.Data.Accessor.Shared/Helpers/ConverterScopeHelper.cs#L53) | [ConverterScopeHelper.TryGetHandlerConverter](../Smart.Data.Accessor.Shared/Helpers/ConverterScopeHelper.cs#L19) | [詳細6 §7.4](#reference-section-7-4) |
-| [ConverterScopeHelper.FindTypeKeyedConverter](../Smart.Data.Accessor.Shared/Helpers/ConverterScopeHelper.cs#L53)<br>L53–L66 | [ConverterResolver.Resolve](../Smart.Data.Accessor.Generator/ConverterResolver.cs#L21)<br>[MappingResolver.ResolveTypeHandler](../Smart.Data.Accessor.Shared/Builders/MappingResolver.cs#L11) | [ConverterScopeHelper.CollectHandlerConverters](../Smart.Data.Accessor.Shared/Helpers/ConverterScopeHelper.cs#L40)<br>[ConverterScopeHelper.TryGetConverterTypes](../Smart.Data.Accessor.Shared/Helpers/ConverterScopeHelper.cs#L68)<br>[ConverterScopeHelper.UnwrapNullable](../Smart.Data.Accessor.Shared/Helpers/ConverterScopeHelper.cs#L83) | [詳細6 §7.4](#reference-section-7-4) |
-| [ConverterScopeHelper.TryGetConverterTypes](../Smart.Data.Accessor.Shared/Helpers/ConverterScopeHelper.cs#L68)<br>L68–L81 | [ConverterResolver.Validate](../Smart.Data.Accessor.Generator/ConverterResolver.cs#L72)<br>[MethodResolver.ResolveColumn](../Smart.Data.Accessor.Shared/Builders/MethodResolver.cs#L120)<br>[ConverterScopeHelper.FindTypeKeyedConverter](../Smart.Data.Accessor.Shared/Helpers/ConverterScopeHelper.cs#L53) | — | [詳細6 §7.4](#reference-section-7-4) |
-| [ConverterScopeHelper.UnwrapNullable](../Smart.Data.Accessor.Shared/Helpers/ConverterScopeHelper.cs#L83)<br>L83–L87 | [AccessorModelBuilder.InferDbTypeExpression](../Smart.Data.Accessor.Generator/AccessorModelBuilder.cs#L2188)<br>[ConverterScopeHelper.FindTypeKeyedConverter](../Smart.Data.Accessor.Shared/Helpers/ConverterScopeHelper.cs#L53)<br>[ConverterScopeHelper.ClrMatchesValueType](../Smart.Data.Accessor.Shared/Helpers/ConverterScopeHelper.cs#L91)<br>[MappingAttributeHelper.CollectTypeMaps](../Smart.Data.Accessor.Shared/Helpers/MappingAttributeHelper.cs#L42)<br>[MappingAttributeHelper.TryGetTypeMap](../Smart.Data.Accessor.Shared/Helpers/MappingAttributeHelper.cs#L111) | — | [詳細6 §7.4](#reference-section-7-4) |
-| [ConverterScopeHelper.ClrMatchesValueType](../Smart.Data.Accessor.Shared/Helpers/ConverterScopeHelper.cs#L91)<br>L91–L92 | [ConverterResolver.Validate](../Smart.Data.Accessor.Generator/ConverterResolver.cs#L72) | [ConverterScopeHelper.UnwrapNullable](../Smart.Data.Accessor.Shared/Helpers/ConverterScopeHelper.cs#L83) | [詳細6 §7.4](#reference-section-7-4) |
-| [ConverterScopeHelper.HasCallableConversionMethods](../Smart.Data.Accessor.Shared/Helpers/ConverterScopeHelper.cs#L94)<br>L94–L95 | [ConverterResolver.Validate](../Smart.Data.Accessor.Generator/ConverterResolver.cs#L72) | [ConverterScopeHelper.HasCallableStatic](../Smart.Data.Accessor.Shared/Helpers/ConverterScopeHelper.cs#L97) | [詳細6 §7.4](#reference-section-7-4) |
+| [ConverterScopeHelper.TryGetHandlerConverter](../Smart.Data.Accessor.Shared/Helpers/ConverterScopeHelper.cs#L19)<br>L19–L38 | [ConverterScopeHelper.CollectHandlerConverters](../Smart.Data.Accessor.Shared/Helpers/ConverterScopeHelper.cs#L40)<br>[ValueBindingResolver.HasValueAttributes](../Smart.Data.Accessor.Shared/Helpers/ValueBindingResolver.cs#L121) | — | [詳細6 §7.4](#reference-section-7-4) |
+| [ConverterScopeHelper.CollectHandlerConverters](../Smart.Data.Accessor.Shared/Helpers/ConverterScopeHelper.cs#L40)<br>L40–L51 | [ConverterScopeHelper.FindTypeKeyedConverter](../Smart.Data.Accessor.Shared/Helpers/ConverterScopeHelper.cs#L53)<br>[ValueBindingResolver.ResolveConverter](../Smart.Data.Accessor.Shared/Helpers/ValueBindingResolver.cs#L174) | [ConverterScopeHelper.TryGetHandlerConverter](../Smart.Data.Accessor.Shared/Helpers/ConverterScopeHelper.cs#L19) | [詳細6 §7.4](#reference-section-7-4) |
+| [ConverterScopeHelper.FindTypeKeyedConverter](../Smart.Data.Accessor.Shared/Helpers/ConverterScopeHelper.cs#L53)<br>L53–L66 | [ValueBindingResolver.ResolveConverter](../Smart.Data.Accessor.Shared/Helpers/ValueBindingResolver.cs#L174) | [ConverterScopeHelper.CollectHandlerConverters](../Smart.Data.Accessor.Shared/Helpers/ConverterScopeHelper.cs#L40)<br>[ConverterScopeHelper.TryGetConverterTypes](../Smart.Data.Accessor.Shared/Helpers/ConverterScopeHelper.cs#L68)<br>[ConverterScopeHelper.UnwrapNullable](../Smart.Data.Accessor.Shared/Helpers/ConverterScopeHelper.cs#L83) | [詳細6 §7.4](#reference-section-7-4) |
+| [ConverterScopeHelper.TryGetConverterTypes](../Smart.Data.Accessor.Shared/Helpers/ConverterScopeHelper.cs#L68)<br>L68–L81 | [ConverterScopeHelper.FindTypeKeyedConverter](../Smart.Data.Accessor.Shared/Helpers/ConverterScopeHelper.cs#L53)<br>[ValueBindingResolver.Validate](../Smart.Data.Accessor.Shared/Helpers/ValueBindingResolver.cs#L206) | — | [詳細6 §7.4](#reference-section-7-4) |
+| [ConverterScopeHelper.UnwrapNullable](../Smart.Data.Accessor.Shared/Helpers/ConverterScopeHelper.cs#L83)<br>L83–L87 | [MethodResolver.IsSameValueType](../Smart.Data.Accessor.Shared/Builders/MethodResolver.cs#L150)<br>[ConverterScopeHelper.FindTypeKeyedConverter](../Smart.Data.Accessor.Shared/Helpers/ConverterScopeHelper.cs#L53)<br>[ConverterScopeHelper.ClrMatchesValueType](../Smart.Data.Accessor.Shared/Helpers/ConverterScopeHelper.cs#L91)<br>[MappingAttributeHelper.CollectTypeMaps](../Smart.Data.Accessor.Shared/Helpers/MappingAttributeHelper.cs#L39)<br>[MappingAttributeHelper.TryGetTypeMap](../Smart.Data.Accessor.Shared/Helpers/MappingAttributeHelper.cs#L94)<br>[ValueBindingResolver.InferDbTypeExpression](../Smart.Data.Accessor.Shared/Helpers/ValueBindingResolver.cs#L269) | — | [詳細6 §7.4](#reference-section-7-4) |
+| [ConverterScopeHelper.ClrMatchesValueType](../Smart.Data.Accessor.Shared/Helpers/ConverterScopeHelper.cs#L91)<br>L91–L92 | [ValueBindingResolver.Validate](../Smart.Data.Accessor.Shared/Helpers/ValueBindingResolver.cs#L206) | [ConverterScopeHelper.UnwrapNullable](../Smart.Data.Accessor.Shared/Helpers/ConverterScopeHelper.cs#L83) | [詳細6 §7.4](#reference-section-7-4) |
+| [ConverterScopeHelper.HasCallableConversionMethods](../Smart.Data.Accessor.Shared/Helpers/ConverterScopeHelper.cs#L94)<br>L94–L95 | [ValueBindingResolver.Validate](../Smart.Data.Accessor.Shared/Helpers/ValueBindingResolver.cs#L206) | [ConverterScopeHelper.HasCallableStatic](../Smart.Data.Accessor.Shared/Helpers/ConverterScopeHelper.cs#L97) | [詳細6 §7.4](#reference-section-7-4) |
 | [ConverterScopeHelper.HasCallableStatic](../Smart.Data.Accessor.Shared/Helpers/ConverterScopeHelper.cs#L97)<br>L97–L101 | [ConverterScopeHelper.HasCallableConversionMethods](../Smart.Data.Accessor.Shared/Helpers/ConverterScopeHelper.cs#L94) | — | [詳細6 §7.4](#reference-section-7-4) |
 
 ### Smart.Data.Accessor.Shared/Helpers/EntityPropertyHelper.cs
@@ -3287,7 +3348,7 @@ Source Generatorの入口、デリゲートによる結合、生成される呼�
 
 | 定義と行 | 直接の呼び出し元 | 直接の呼び出し先 | 解説 |
 | --- | --- | --- | --- |
-| [EntityPropertyHelper.GetInstanceProperties](../Smart.Data.Accessor.Shared/Helpers/EntityPropertyHelper.cs#L7)<br>L7–L45 | [AccessorModelBuilder.BuildColumnInfos](../Smart.Data.Accessor.Generator/AccessorModelBuilder.cs#L1733)<br>[AccessorModelBuilder.IsPocoParameter](../Smart.Data.Accessor.Generator/AccessorModelBuilder.cs#L2163)<br>[AccessorModelBuilder.BuildPocoProperties](../Smart.Data.Accessor.Generator/AccessorModelBuilder.cs#L2225)<br>[MethodResolver.ReadEntityColumns](../Smart.Data.Accessor.Shared/Builders/MethodResolver.cs#L206) | — | [詳細6 §7.1](#reference-section-7-1) |
+| [EntityPropertyHelper.GetInstanceProperties](../Smart.Data.Accessor.Shared/Helpers/EntityPropertyHelper.cs#L7)<br>L7–L45 | [AccessorModelBuilder.CollectImplicitNames](../Smart.Data.Accessor.Generator/AccessorModelBuilder.cs#L1311)<br>[AccessorModelBuilder.BuildColumnInfos](../Smart.Data.Accessor.Generator/AccessorModelBuilder.cs#L1780)<br>[AccessorModelBuilder.IsPocoParameter](../Smart.Data.Accessor.Generator/AccessorModelBuilder.cs#L2208)<br>[AccessorModelBuilder.BuildPocoProperties](../Smart.Data.Accessor.Generator/AccessorModelBuilder.cs#L2233)<br>[AccessorModelBuilder.BuildMemberBindings](../Smart.Data.Accessor.Generator/AccessorModelBuilder.cs#L2295)<br>[MethodResolver.ReadEntityColumns](../Smart.Data.Accessor.Shared/Builders/MethodResolver.cs#L213) | — | [詳細6 §7.1](#reference-section-7-1) |
 
 ### Smart.Data.Accessor.Shared/Helpers/EnumValueHelper.cs
 
@@ -3295,8 +3356,8 @@ Source Generatorの入口、デリゲートによる結合、生成される呼�
 
 | 定義と行 | 直接の呼び出し元 | 直接の呼び出し先 | 解説 |
 | --- | --- | --- | --- |
-| [EnumValueHelper.IsDefined](../Smart.Data.Accessor.Shared/Helpers/EnumValueHelper.cs#L9)<br>L9–L42 | [AccessorModelBuilder.BuildAccessorModel](../Smart.Data.Accessor.Generator/AccessorModelBuilder.cs#L323)<br>[AccessorModelBuilder.BuildPocoProperties](../Smart.Data.Accessor.Generator/AccessorModelBuilder.cs#L2225)<br>[MappingAttributeHelper.CollectTypeMaps](../Smart.Data.Accessor.Shared/Helpers/MappingAttributeHelper.cs#L42)<br>[MappingAttributeHelper.CollectUndefinedTypeMaps](../Smart.Data.Accessor.Shared/Helpers/MappingAttributeHelper.cs#L84)<br>[MappingAttributeHelper.FindUndefinedDbType](../Smart.Data.Accessor.Shared/Helpers/MappingAttributeHelper.cs#L97)<br>[MappingAttributeHelper.ResolveDbType](../Smart.Data.Accessor.Shared/Helpers/MappingAttributeHelper.cs#L121) | [EnumValueHelper.ToInt64](../Smart.Data.Accessor.Shared/Helpers/EnumValueHelper.cs#L47) | [詳細6 §9](#reference-section-9) |
-| [EnumValueHelper.ToText](../Smart.Data.Accessor.Shared/Helpers/EnumValueHelper.cs#L44)<br>L44–L45 | [AccessorModelBuilder.ReportUndefinedEnumValue](../Smart.Data.Accessor.Generator/AccessorModelBuilder.cs#L314)<br>[MethodResolver.ResolveColumn](../Smart.Data.Accessor.Shared/Builders/MethodResolver.cs#L120) | [EnumValueHelper.ToInt64](../Smart.Data.Accessor.Shared/Helpers/EnumValueHelper.cs#L47) | [詳細6 §9](#reference-section-9) |
+| [EnumValueHelper.IsDefined](../Smart.Data.Accessor.Shared/Helpers/EnumValueHelper.cs#L9)<br>L9–L42 | [AccessorModelBuilder.BuildAccessorModel](../Smart.Data.Accessor.Generator/AccessorModelBuilder.cs#L321)<br>[AccessorModelBuilder.BuildPocoProperties](../Smart.Data.Accessor.Generator/AccessorModelBuilder.cs#L2233)<br>[MappingAttributeHelper.CollectTypeMaps](../Smart.Data.Accessor.Shared/Helpers/MappingAttributeHelper.cs#L39)<br>[MappingAttributeHelper.CollectUndefinedTypeMaps](../Smart.Data.Accessor.Shared/Helpers/MappingAttributeHelper.cs#L81)<br>[ValueBindingResolver.Resolve](../Smart.Data.Accessor.Shared/Helpers/ValueBindingResolver.cs#L17) | [EnumValueHelper.ToInt64](../Smart.Data.Accessor.Shared/Helpers/EnumValueHelper.cs#L47) | [詳細6 §9](#reference-section-9) |
+| [EnumValueHelper.ToText](../Smart.Data.Accessor.Shared/Helpers/EnumValueHelper.cs#L44)<br>L44–L45 | [AccessorModelBuilder.ReportUndefinedEnumValue](../Smart.Data.Accessor.Generator/AccessorModelBuilder.cs#L312)<br>[ValueBindingResolver.Resolve](../Smart.Data.Accessor.Shared/Helpers/ValueBindingResolver.cs#L17) | [EnumValueHelper.ToInt64](../Smart.Data.Accessor.Shared/Helpers/EnumValueHelper.cs#L47) | [詳細6 §9](#reference-section-9) |
 | [EnumValueHelper.ToInt64](../Smart.Data.Accessor.Shared/Helpers/EnumValueHelper.cs#L47)<br>L47–L48 | [EnumValueHelper.IsDefined](../Smart.Data.Accessor.Shared/Helpers/EnumValueHelper.cs#L9)<br>[EnumValueHelper.ToText](../Smart.Data.Accessor.Shared/Helpers/EnumValueHelper.cs#L44) | — | [詳細6 §9](#reference-section-9) |
 
 ### Smart.Data.Accessor.Shared/Helpers/MappingAttributeHelper.cs
@@ -3305,16 +3366,12 @@ Source Generatorの入口、デリゲートによる結合、生成される呼�
 
 | 定義と行 | 直接の呼び出し元 | 直接の呼び出し先 | 解説 |
 | --- | --- | --- | --- |
-| [MappingAttributeHelper.ResolveProfile](../Smart.Data.Accessor.Shared/Helpers/MappingAttributeHelper.cs#L15)<br>L15–L27 | [AccessorModelBuilder.BuildAccessorModel](../Smart.Data.Accessor.Generator/AccessorModelBuilder.cs#L323)<br>[ClassScanner.ResolveClass](../Smart.Data.Accessor.Shared/Builders/ClassScanner.cs#L22) | — | [詳細6 §7.3](#reference-section-7-3) |
-| [MappingAttributeHelper.BuildTypeMapLookup](../Smart.Data.Accessor.Shared/Helpers/MappingAttributeHelper.cs#L29)<br>L29–L40 | [AccessorModelBuilder.BuildAccessorModel](../Smart.Data.Accessor.Generator/AccessorModelBuilder.cs#L323)<br>[ClassScanner.ResolveClass](../Smart.Data.Accessor.Shared/Builders/ClassScanner.cs#L22) | [MappingAttributeHelper.CollectTypeMaps](../Smart.Data.Accessor.Shared/Helpers/MappingAttributeHelper.cs#L42) | [詳細6 §7.3](#reference-section-7-3) |
-| [MappingAttributeHelper.CollectTypeMaps](../Smart.Data.Accessor.Shared/Helpers/MappingAttributeHelper.cs#L42)<br>L42–L71 | [MappingAttributeHelper.BuildTypeMapLookup](../Smart.Data.Accessor.Shared/Helpers/MappingAttributeHelper.cs#L29) | [ConverterScopeHelper.UnwrapNullable](../Smart.Data.Accessor.Shared/Helpers/ConverterScopeHelper.cs#L83)<br>[EnumValueHelper.IsDefined](../Smart.Data.Accessor.Shared/Helpers/EnumValueHelper.cs#L9) | [詳細6 §7.3](#reference-section-7-3) |
-| [MappingAttributeHelper.FindUndefinedTypeMaps](../Smart.Data.Accessor.Shared/Helpers/MappingAttributeHelper.cs#L73)<br>L73–L82 | [AccessorModelBuilder.BuildAccessorModel](../Smart.Data.Accessor.Generator/AccessorModelBuilder.cs#L323) | [MappingAttributeHelper.CollectUndefinedTypeMaps](../Smart.Data.Accessor.Shared/Helpers/MappingAttributeHelper.cs#L84) | [詳細6 §7.3](#reference-section-7-3) |
-| [MappingAttributeHelper.CollectUndefinedTypeMaps](../Smart.Data.Accessor.Shared/Helpers/MappingAttributeHelper.cs#L84)<br>L84–L95 | [MappingAttributeHelper.FindUndefinedTypeMaps](../Smart.Data.Accessor.Shared/Helpers/MappingAttributeHelper.cs#L73) | [EnumValueHelper.IsDefined](../Smart.Data.Accessor.Shared/Helpers/EnumValueHelper.cs#L9) | [詳細6 §7.3](#reference-section-7-3) |
-| [MappingAttributeHelper.FindUndefinedDbType](../Smart.Data.Accessor.Shared/Helpers/MappingAttributeHelper.cs#L97)<br>L97–L109 | [MethodResolver.ResolveColumn](../Smart.Data.Accessor.Shared/Builders/MethodResolver.cs#L120) | [EnumValueHelper.IsDefined](../Smart.Data.Accessor.Shared/Helpers/EnumValueHelper.cs#L9) | [詳細6 §7.3](#reference-section-7-3) |
-| [MappingAttributeHelper.TryGetTypeMap](../Smart.Data.Accessor.Shared/Helpers/MappingAttributeHelper.cs#L111)<br>L111–L115 | [AccessorModelBuilder.BuildAccessorModel](../Smart.Data.Accessor.Generator/AccessorModelBuilder.cs#L323)<br>[MethodResolver.ResolveValueParam](../Smart.Data.Accessor.Shared/Builders/MethodResolver.cs#L84)<br>[MethodResolver.ResolveColumn](../Smart.Data.Accessor.Shared/Builders/MethodResolver.cs#L120) | [ConverterScopeHelper.UnwrapNullable](../Smart.Data.Accessor.Shared/Helpers/ConverterScopeHelper.cs#L83) | [詳細6 §7.3](#reference-section-7-3) |
-| [MappingAttributeHelper.ResolvePropertyDbType](../Smart.Data.Accessor.Shared/Helpers/MappingAttributeHelper.cs#L117)<br>L117–L117 | [MethodResolver.ResolveColumn](../Smart.Data.Accessor.Shared/Builders/MethodResolver.cs#L120) | [MappingAttributeHelper.ResolveDbType](../Smart.Data.Accessor.Shared/Helpers/MappingAttributeHelper.cs#L121) | [詳細6 §7.3](#reference-section-7-3) |
-| [MappingAttributeHelper.ResolveParameterDbType](../Smart.Data.Accessor.Shared/Helpers/MappingAttributeHelper.cs#L119)<br>L119–L119 | [MethodResolver.ResolveValueParam](../Smart.Data.Accessor.Shared/Builders/MethodResolver.cs#L84) | [MappingAttributeHelper.ResolveDbType](../Smart.Data.Accessor.Shared/Helpers/MappingAttributeHelper.cs#L121) | [詳細6 §7.3](#reference-section-7-3) |
-| [MappingAttributeHelper.ResolveDbType](../Smart.Data.Accessor.Shared/Helpers/MappingAttributeHelper.cs#L121)<br>L121–L134 | [MappingAttributeHelper.ResolvePropertyDbType](../Smart.Data.Accessor.Shared/Helpers/MappingAttributeHelper.cs#L117)<br>[MappingAttributeHelper.ResolveParameterDbType](../Smart.Data.Accessor.Shared/Helpers/MappingAttributeHelper.cs#L119) | [EnumValueHelper.IsDefined](../Smart.Data.Accessor.Shared/Helpers/EnumValueHelper.cs#L9) | [詳細6 §7.3](#reference-section-7-3) |
+| [MappingAttributeHelper.ResolveProfile](../Smart.Data.Accessor.Shared/Helpers/MappingAttributeHelper.cs#L12)<br>L12–L24 | [AccessorModelBuilder.BuildAccessorModel](../Smart.Data.Accessor.Generator/AccessorModelBuilder.cs#L321)<br>[ClassScanner.ResolveClass](../Smart.Data.Accessor.Shared/Builders/ClassScanner.cs#L22) | — | [詳細6 §7.3](#reference-section-7-3) |
+| [MappingAttributeHelper.BuildTypeMapLookup](../Smart.Data.Accessor.Shared/Helpers/MappingAttributeHelper.cs#L26)<br>L26–L37 | [AccessorModelBuilder.BuildAccessorModel](../Smart.Data.Accessor.Generator/AccessorModelBuilder.cs#L321)<br>[ClassScanner.ResolveClass](../Smart.Data.Accessor.Shared/Builders/ClassScanner.cs#L22) | [MappingAttributeHelper.CollectTypeMaps](../Smart.Data.Accessor.Shared/Helpers/MappingAttributeHelper.cs#L39) | [詳細6 §7.3](#reference-section-7-3) |
+| [MappingAttributeHelper.CollectTypeMaps](../Smart.Data.Accessor.Shared/Helpers/MappingAttributeHelper.cs#L39)<br>L39–L68 | [MappingAttributeHelper.BuildTypeMapLookup](../Smart.Data.Accessor.Shared/Helpers/MappingAttributeHelper.cs#L26) | [ConverterScopeHelper.UnwrapNullable](../Smart.Data.Accessor.Shared/Helpers/ConverterScopeHelper.cs#L83)<br>[EnumValueHelper.IsDefined](../Smart.Data.Accessor.Shared/Helpers/EnumValueHelper.cs#L9) | [詳細6 §7.3](#reference-section-7-3) |
+| [MappingAttributeHelper.FindUndefinedTypeMaps](../Smart.Data.Accessor.Shared/Helpers/MappingAttributeHelper.cs#L70)<br>L70–L79 | [AccessorModelBuilder.BuildAccessorModel](../Smart.Data.Accessor.Generator/AccessorModelBuilder.cs#L321) | [MappingAttributeHelper.CollectUndefinedTypeMaps](../Smart.Data.Accessor.Shared/Helpers/MappingAttributeHelper.cs#L81) | [詳細6 §7.3](#reference-section-7-3) |
+| [MappingAttributeHelper.CollectUndefinedTypeMaps](../Smart.Data.Accessor.Shared/Helpers/MappingAttributeHelper.cs#L81)<br>L81–L92 | [MappingAttributeHelper.FindUndefinedTypeMaps](../Smart.Data.Accessor.Shared/Helpers/MappingAttributeHelper.cs#L70) | [EnumValueHelper.IsDefined](../Smart.Data.Accessor.Shared/Helpers/EnumValueHelper.cs#L9) | [詳細6 §7.3](#reference-section-7-3) |
+| [MappingAttributeHelper.TryGetTypeMap](../Smart.Data.Accessor.Shared/Helpers/MappingAttributeHelper.cs#L94)<br>L94–L98 | [MethodResolver.ResolveColumn](../Smart.Data.Accessor.Shared/Builders/MethodResolver.cs#L153)<br>[ValueBindingResolver.Resolve](../Smart.Data.Accessor.Shared/Helpers/ValueBindingResolver.cs#L17) | [ConverterScopeHelper.UnwrapNullable](../Smart.Data.Accessor.Shared/Helpers/ConverterScopeHelper.cs#L83) | [詳細6 §7.3](#reference-section-7-3) |
 
 ### Smart.Data.Accessor.Shared/Helpers/NameConverter.cs
 
@@ -3322,7 +3379,7 @@ Source Generatorの入口、デリゲートによる結合、生成される呼�
 
 | 定義と行 | 直接の呼び出し元 | 直接の呼び出し先 | 解説 |
 | --- | --- | --- | --- |
-| [NameConverter.Convert](../Smart.Data.Accessor.Shared/Helpers/NameConverter.cs#L16)<br>L16–L23 | [AccessorModelBuilder.BuildPocoProperties](../Smart.Data.Accessor.Generator/AccessorModelBuilder.cs#L2225)<br>[MethodResolver.Resolve](../Smart.Data.Accessor.Shared/Builders/MethodResolver.cs#L17)<br>[MethodResolver.ColumnName](../Smart.Data.Accessor.Shared/Builders/MethodResolver.cs#L237)<br>[ColumnAttributeHelper.Read](../Smart.Data.Accessor.Shared/Helpers/ColumnAttributeHelper.cs#L14) | [NameConverter.ConvertCase](../Smart.Data.Accessor.Shared/Helpers/NameConverter.cs#L25)<br>[NameConverter.ConvertSnakeCase](../Smart.Data.Accessor.Shared/Helpers/NameConverter.cs#L40) | [詳細6 §7.2](#reference-section-7-2) |
+| [NameConverter.Convert](../Smart.Data.Accessor.Shared/Helpers/NameConverter.cs#L16)<br>L16–L23 | [AccessorModelBuilder.BuildPocoProperties](../Smart.Data.Accessor.Generator/AccessorModelBuilder.cs#L2233)<br>[MethodResolver.Resolve](../Smart.Data.Accessor.Shared/Builders/MethodResolver.cs#L17)<br>[MethodResolver.ColumnName](../Smart.Data.Accessor.Shared/Builders/MethodResolver.cs#L244)<br>[ColumnAttributeHelper.Read](../Smart.Data.Accessor.Shared/Helpers/ColumnAttributeHelper.cs#L14) | [NameConverter.ConvertCase](../Smart.Data.Accessor.Shared/Helpers/NameConverter.cs#L25)<br>[NameConverter.ConvertSnakeCase](../Smart.Data.Accessor.Shared/Helpers/NameConverter.cs#L40) | [詳細6 §7.2](#reference-section-7-2) |
 | [NameConverter.ConvertCase](../Smart.Data.Accessor.Shared/Helpers/NameConverter.cs#L25)<br>L25–L38 | [NameConverter.Convert](../Smart.Data.Accessor.Shared/Helpers/NameConverter.cs#L16) | — | [詳細6 §7.2](#reference-section-7-2) |
 | [NameConverter.ConvertSnakeCase](../Smart.Data.Accessor.Shared/Helpers/NameConverter.cs#L40)<br>L40–L79 | [NameConverter.Convert](../Smart.Data.Accessor.Shared/Helpers/NameConverter.cs#L16) | — | [詳細6 §7.2](#reference-section-7-2) |
 
@@ -3332,9 +3389,24 @@ Source Generatorの入口、デリゲートによる結合、生成される呼�
 
 | 定義と行 | 直接の呼び出し元 | 直接の呼び出し先 | 解説 |
 | --- | --- | --- | --- |
-| [NamingAttributeHelper.Resolve](../Smart.Data.Accessor.Shared/Helpers/NamingAttributeHelper.cs#L13)<br>L13–L25 | [AccessorModelBuilder.BuildAccessorModel](../Smart.Data.Accessor.Generator/AccessorModelBuilder.cs#L323)<br>[ClassScanner.ResolveClass](../Smart.Data.Accessor.Shared/Builders/ClassScanner.cs#L22)<br>[ClassScanner.EnumerateMethods](../Smart.Data.Accessor.Shared/Builders/ClassScanner.cs#L47) | [NamingAttributeHelper.IsDefined](../Smart.Data.Accessor.Shared/Helpers/NamingAttributeHelper.cs#L44) | [詳細6 §7.2](#reference-section-7-2) |
-| [NamingAttributeHelper.FindInvalid](../Smart.Data.Accessor.Shared/Helpers/NamingAttributeHelper.cs#L27)<br>L27–L42 | [AccessorModelBuilder.ReportInvalidNamingValue](../Smart.Data.Accessor.Generator/AccessorModelBuilder.cs#L301) | [NamingAttributeHelper.IsDefined](../Smart.Data.Accessor.Shared/Helpers/NamingAttributeHelper.cs#L44) | [詳細6 §7.2](#reference-section-7-2) |
+| [NamingAttributeHelper.Resolve](../Smart.Data.Accessor.Shared/Helpers/NamingAttributeHelper.cs#L13)<br>L13–L25 | [AccessorModelBuilder.BuildAccessorModel](../Smart.Data.Accessor.Generator/AccessorModelBuilder.cs#L321)<br>[ClassScanner.ResolveClass](../Smart.Data.Accessor.Shared/Builders/ClassScanner.cs#L22)<br>[ClassScanner.EnumerateMethods](../Smart.Data.Accessor.Shared/Builders/ClassScanner.cs#L47) | [NamingAttributeHelper.IsDefined](../Smart.Data.Accessor.Shared/Helpers/NamingAttributeHelper.cs#L44) | [詳細6 §7.2](#reference-section-7-2) |
+| [NamingAttributeHelper.FindInvalid](../Smart.Data.Accessor.Shared/Helpers/NamingAttributeHelper.cs#L27)<br>L27–L42 | [AccessorModelBuilder.ReportInvalidNamingValue](../Smart.Data.Accessor.Generator/AccessorModelBuilder.cs#L299) | [NamingAttributeHelper.IsDefined](../Smart.Data.Accessor.Shared/Helpers/NamingAttributeHelper.cs#L44) | [詳細6 §7.2](#reference-section-7-2) |
 | [NamingAttributeHelper.IsDefined](../Smart.Data.Accessor.Shared/Helpers/NamingAttributeHelper.cs#L44)<br>L44–L45 | [NamingAttributeHelper.Resolve](../Smart.Data.Accessor.Shared/Helpers/NamingAttributeHelper.cs#L13)<br>[NamingAttributeHelper.FindInvalid](../Smart.Data.Accessor.Shared/Helpers/NamingAttributeHelper.cs#L27) | — | [詳細6 §7.2](#reference-section-7-2) |
+
+### Smart.Data.Accessor.Shared/Helpers/ValueBindingResolver.cs
+
+[処理の解説](#model)。Builderでの使い方は[Builderの章](#builders)も参照。
+
+| 定義と行 | 直接の呼び出し元 | 直接の呼び出し先 | 解説 |
+| --- | --- | --- | --- |
+| [ValueBindingResolver.Resolve](../Smart.Data.Accessor.Shared/Helpers/ValueBindingResolver.cs#L17)<br>L17–L119 | [AccessorModelBuilder.BuildPocoProperties](../Smart.Data.Accessor.Generator/AccessorModelBuilder.cs#L2233)<br>[MethodResolver.ResolveValueParams](../Smart.Data.Accessor.Shared/Builders/MethodResolver.cs#L83)<br>[MethodResolver.ResolveColumn](../Smart.Data.Accessor.Shared/Builders/MethodResolver.cs#L153)<br>[ValueBindingResolver.ResolveWithElement](../Smart.Data.Accessor.Shared/Helpers/ValueBindingResolver.cs#L140) | [EnumValueHelper.IsDefined](../Smart.Data.Accessor.Shared/Helpers/EnumValueHelper.cs#L9)<br>[EnumValueHelper.ToText](../Smart.Data.Accessor.Shared/Helpers/EnumValueHelper.cs#L44)<br>[MappingAttributeHelper.TryGetTypeMap](../Smart.Data.Accessor.Shared/Helpers/MappingAttributeHelper.cs#L94)<br>[ValueBindingResolver.ResolveConverter](../Smart.Data.Accessor.Shared/Helpers/ValueBindingResolver.cs#L174)<br>[ValueBindingResolver.TryGetProviderDbType](../Smart.Data.Accessor.Shared/Helpers/ValueBindingResolver.cs#L232)<br>[ValueBindingResolver.InferDbTypeExpression](../Smart.Data.Accessor.Shared/Helpers/ValueBindingResolver.cs#L269) | [詳細2 §5.1](#model-section-5-1) |
+| [ValueBindingResolver.HasValueAttributes](../Smart.Data.Accessor.Shared/Helpers/ValueBindingResolver.cs#L121)<br>L121–L138 | [MethodResolver.ResolveValueParams](../Smart.Data.Accessor.Shared/Builders/MethodResolver.cs#L83) | [ConverterScopeHelper.TryGetHandlerConverter](../Smart.Data.Accessor.Shared/Helpers/ConverterScopeHelper.cs#L19) | [詳細5 §4.1](#builders-section-4-1) |
+| [ValueBindingResolver.ResolveWithElement](../Smart.Data.Accessor.Shared/Helpers/ValueBindingResolver.cs#L140)<br>L140–L172 | [AccessorModelBuilder.BuildAccessorModel](../Smart.Data.Accessor.Generator/AccessorModelBuilder.cs#L321)<br>[AccessorModelBuilder.BuildMemberBindings](../Smart.Data.Accessor.Generator/AccessorModelBuilder.cs#L2295) | [ValueBindingResolver.Resolve](../Smart.Data.Accessor.Shared/Helpers/ValueBindingResolver.cs#L17)<br>[ValueBindingResolver.GetElementType](../Smart.Data.Accessor.Shared/Helpers/ValueBindingResolver.cs#L201) | [詳細2 §5.1](#model-section-5-1) |
+| [ValueBindingResolver.ResolveConverter](../Smart.Data.Accessor.Shared/Helpers/ValueBindingResolver.cs#L174)<br>L174–L199 | [ValueBindingDiagnostics.ResolveConverter](../Smart.Data.Accessor.Generator/ValueBindingDiagnostics.cs#L35)<br>[ValueBindingResolver.Resolve](../Smart.Data.Accessor.Shared/Helpers/ValueBindingResolver.cs#L17) | [ConverterScopeHelper.CollectHandlerConverters](../Smart.Data.Accessor.Shared/Helpers/ConverterScopeHelper.cs#L40)<br>[ConverterScopeHelper.FindTypeKeyedConverter](../Smart.Data.Accessor.Shared/Helpers/ConverterScopeHelper.cs#L53)<br>[ValueBindingResolver.Validate](../Smart.Data.Accessor.Shared/Helpers/ValueBindingResolver.cs#L206) | [詳細2 §8](#model-section-8) |
+| [ValueBindingResolver.GetElementType](../Smart.Data.Accessor.Shared/Helpers/ValueBindingResolver.cs#L201)<br>L201–L204 | [ValueBindingResolver.ResolveWithElement](../Smart.Data.Accessor.Shared/Helpers/ValueBindingResolver.cs#L140) | — | [詳細2 §5.1](#model-section-5-1) |
+| [ValueBindingResolver.Validate](../Smart.Data.Accessor.Shared/Helpers/ValueBindingResolver.cs#L206)<br>L206–L230 | [ValueBindingResolver.ResolveConverter](../Smart.Data.Accessor.Shared/Helpers/ValueBindingResolver.cs#L174) | [ConverterScopeHelper.TryGetConverterTypes](../Smart.Data.Accessor.Shared/Helpers/ConverterScopeHelper.cs#L68)<br>[ConverterScopeHelper.ClrMatchesValueType](../Smart.Data.Accessor.Shared/Helpers/ConverterScopeHelper.cs#L91)<br>[ConverterScopeHelper.HasCallableConversionMethods](../Smart.Data.Accessor.Shared/Helpers/ConverterScopeHelper.cs#L94) | [詳細2 §8](#model-section-8) |
+| [ValueBindingResolver.TryGetProviderDbType](../Smart.Data.Accessor.Shared/Helpers/ValueBindingResolver.cs#L232)<br>L232–L267 | [ValueBindingResolver.Resolve](../Smart.Data.Accessor.Shared/Helpers/ValueBindingResolver.cs#L17) | — | [詳細2 §5.1](#model-section-5-1) |
+| [ValueBindingResolver.InferDbTypeExpression](../Smart.Data.Accessor.Shared/Helpers/ValueBindingResolver.cs#L269)<br>L269–L302 | [ValueBindingResolver.Resolve](../Smart.Data.Accessor.Shared/Helpers/ValueBindingResolver.cs#L17) | [ConverterScopeHelper.UnwrapNullable](../Smart.Data.Accessor.Shared/Helpers/ConverterScopeHelper.cs#L83) | [詳細2 §5.1](#model-section-5-1) |
 
 ### メソッドを持たないファイルの読み先
 
@@ -3355,7 +3427,9 @@ Source Generatorの入口、デリゲートによる結合、生成される呼�
 | [Smart.Data.Accessor.Generator/Models/AccessorModel.cs](../Smart.Data.Accessor.Generator/Models/AccessorModel.cs) | [データ構造・補助部品](#reference) / [該当処理](#reference) |
 | [Smart.Data.Accessor.Generator/Models/ColumnInfo.cs](../Smart.Data.Accessor.Generator/Models/ColumnInfo.cs) | [データ構造・補助部品](#reference) / [該当処理](#reference) |
 | [Smart.Data.Accessor.Generator/Models/ConverterReadBinding.cs](../Smart.Data.Accessor.Generator/Models/ConverterReadBinding.cs) | [データ構造・補助部品](#reference) / [該当処理](#reference) |
+| [Smart.Data.Accessor.Generator/Models/ImplicitBinding.cs](../Smart.Data.Accessor.Generator/Models/ImplicitBinding.cs) | [データ構造・補助部品](#reference) / [該当処理](#reference) |
 | [Smart.Data.Accessor.Generator/Models/InjectModel.cs](../Smart.Data.Accessor.Generator/Models/InjectModel.cs) | [データ構造・補助部品](#reference) / [該当処理](#reference) |
+| [Smart.Data.Accessor.Generator/Models/MemberBinding.cs](../Smart.Data.Accessor.Generator/Models/MemberBinding.cs) | [データ構造・補助部品](#reference) / [該当処理](#reference) |
 | [Smart.Data.Accessor.Generator/Models/MethodModel.cs](../Smart.Data.Accessor.Generator/Models/MethodModel.cs) | [データ構造・補助部品](#reference) / [該当処理](#reference) |
 | [Smart.Data.Accessor.Generator/Models/OptionModel.cs](../Smart.Data.Accessor.Generator/Models/OptionModel.cs) | [データ構造・補助部品](#reference) / [該当処理](#reference) |
 | [Smart.Data.Accessor.Generator/Models/OutputBinding.cs](../Smart.Data.Accessor.Generator/Models/OutputBinding.cs) | [データ構造・補助部品](#reference) / [該当処理](#reference) |
@@ -3369,5 +3443,7 @@ Source Generatorの入口、デリゲートによる結合、生成される呼�
 | [Smart.Data.Accessor.Shared/Builders/BuilderDiagnostics.cs](../Smart.Data.Accessor.Shared/Builders/BuilderDiagnostics.cs) | [データ構造・補助部品](#reference) / [該当処理](#builders) |
 | [Smart.Data.Accessor.Shared/Builders/ClassScan.cs](../Smart.Data.Accessor.Shared/Builders/ClassScan.cs) | [データ構造・補助部品](#reference) / [該当処理](#builders) |
 | [Smart.Data.Accessor.Shared/Builders/MethodResolution.cs](../Smart.Data.Accessor.Shared/Builders/MethodResolution.cs) | [データ構造・補助部品](#reference) / [該当処理](#builders) |
+| [Smart.Data.Accessor.Shared/Builders/ParameterPairing.cs](../Smart.Data.Accessor.Shared/Builders/ParameterPairing.cs) | [データ構造・補助部品](#reference) / [該当処理](#builders) |
 | [Smart.Data.Accessor.Shared/Helpers/NamingConvention.cs](../Smart.Data.Accessor.Shared/Helpers/NamingConvention.cs) | [データ構造・補助部品](#reference) / [該当処理](#reference) |
+| [Smart.Data.Accessor.Shared/Helpers/ValueBindingInfo.cs](../Smart.Data.Accessor.Shared/Helpers/ValueBindingInfo.cs) | [データ構造・補助部品](#reference) / [該当処理](#reference) |
 | [Smart.Data.Accessor.Shared/WellKnownTypeNames.cs](../Smart.Data.Accessor.Shared/WellKnownTypeNames.cs) | [データ構造・補助部品](#reference) / [該当処理](#reference) |

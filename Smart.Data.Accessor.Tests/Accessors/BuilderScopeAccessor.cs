@@ -29,4 +29,8 @@ internal sealed partial class BuilderScopeAccessor
     [Insert(typeof(BuilderScopeEntity), Table = "Logs")]
     [Execute]
     public partial int Insert(DbConnection con, BuilderScopeEntity entity);
+
+    [Delete(Table = "Logs")]
+    [Execute]
+    public partial int DeleteByCreatedAt(DbConnection con, DateTime createdAt);
 }

@@ -15,18 +15,18 @@ internal static class MySqlModelBuilder
 
     private delegate MySqlMethodModel? BuildMethod(MethodResolution resolution, MatchedMethod matched, List<DiagnosticInfo> diagnostics);
 
-    private static readonly (string Attribute, BuildMethod Build)[] Targets =
+    private static readonly (string Attribute, (ParameterPairing Pairing, BuildMethod Build) Target)[] Targets =
     [
-        (Ns + "InsertAttribute", BuildInsert),
-        (Ns + "UpdateAttribute", BuildUpdate),
-        (Ns + "DeleteAttribute", BuildDelete),
-        (Ns + "CountAttribute", BuildCount),
-        (Ns + "SelectAttribute", BuildSelect),
-        (Ns + "SelectSingleAttribute", BuildSelectSingle),
-        (Ns + "TruncateAttribute", BuildTruncate),
-        (Ns + "UpsertAttribute", BuildUpsert),
-        (Ns + "ReplaceAttribute", BuildReplace),
-        (Ns + "InsertIgnoreAttribute", BuildInsertIgnore)
+        (Ns + "InsertAttribute", (ParameterPairing.ByName, BuildInsert)),
+        (Ns + "UpdateAttribute", (ParameterPairing.None, BuildUpdate)),
+        (Ns + "DeleteAttribute", (ParameterPairing.KeysInOrder, BuildDelete)),
+        (Ns + "CountAttribute", (ParameterPairing.None, BuildCount)),
+        (Ns + "SelectAttribute", (ParameterPairing.None, BuildSelect)),
+        (Ns + "SelectSingleAttribute", (ParameterPairing.KeysInOrder, BuildSelectSingle)),
+        (Ns + "TruncateAttribute", (ParameterPairing.None, BuildTruncate)),
+        (Ns + "UpsertAttribute", (ParameterPairing.None, BuildUpsert)),
+        (Ns + "ReplaceAttribute", (ParameterPairing.ByName, BuildReplace)),
+        (Ns + "InsertIgnoreAttribute", (ParameterPairing.ByName, BuildInsertIgnore))
     ];
 
     public static MySqlClassModel Build(GeneratorAttributeSyntaxContext context, CancellationToken cancellation)
@@ -34,10 +34,10 @@ internal static class MySqlModelBuilder
         var scan = ClassScanner.ResolveClass(context);
         var diagnostics = new List<DiagnosticInfo>();
         var methods = new List<MySqlMethodModel>();
-        foreach (var (matched, build) in ClassScanner.EnumerateMethods(scan, Targets, diagnostics))
+        foreach (var (matched, (pairing, build)) in ClassScanner.EnumerateMethods(scan, Targets, diagnostics))
         {
             cancellation.ThrowIfCancellationRequested();
-            var resolution = MethodResolver.Resolve(in scan, matched.Method, matched.Attribute, matched.Naming, diagnostics, matched.Location);
+            var resolution = MethodResolver.Resolve(in scan, matched.Method, matched.Attribute, pairing, matched.Naming, diagnostics, matched.Location);
             if (resolution is null)
             {
                 continue;
@@ -79,7 +79,7 @@ internal static class MySqlModelBuilder
         {
             diagnostics.Add(new DiagnosticInfo(BuilderDiagnostics.NoKeyForBuilder, matched.Location, resolution.EntityTypeName!, matched.Method.Name));
         }
-        return new(resolution.MethodName, resolution.TableName, resolution.ValueParams, resolution.Columns) { BindMarker = matched.BindMarker };
+        return new(resolution.MethodName, resolution.TableName, resolution.ValueParams) { BindMarker = matched.BindMarker };
     }
 
     private static MySqlCountModel BuildCount(MethodResolution resolution, MatchedMethod matched, List<DiagnosticInfo> diagnostics)

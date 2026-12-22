@@ -93,7 +93,14 @@ public static class ExecuteHelper
     // valid. Appending into the pooled builder (instead of returning a string) avoids an intermediate
     // string plus a second StringBuilder per call; an IReadOnlyList<T> (List<T>, array) is indexed to
     // avoid the boxed enumerator of the IEnumerable<T> interface path.
-    public static void AddInParameters<T>(StringBuilder sb, DbCommand cmd, string namePrefix, IEnumerable<T>? values, DbType? type = null)
+    public static void AddInParameters<T>(StringBuilder sb, DbCommand cmd, string namePrefix, IEnumerable<T>? values, DbType? type = null, int? size = null) =>
+        AppendInParameters(sb, cmd, namePrefix, values, new TypedBinder<T>(type, size));
+
+    public static void AddInParameters<T>(StringBuilder sb, DbCommand cmd, string namePrefix, IEnumerable<T>? values, Action<DbCommand, string, T> bind) =>
+        AppendInParameters(sb, cmd, namePrefix, values, new DelegateBinder<T>(bind));
+
+    private static void AppendInParameters<T, TBinder>(StringBuilder sb, DbCommand cmd, string namePrefix, IEnumerable<T>? values, TBinder binder)
+        where TBinder : struct, IBinder<T>
     {
         if (values is null)
         {
@@ -115,7 +122,7 @@ public static class ExecuteHelper
             }
             for (var i = 0; i < count; i++)
             {
-                AppendInParameter(sb, cmd, namePrefix, digits, i, list[i], type);
+                AppendInParameter(sb, cmd, namePrefix, digits, i, list[i], binder);
             }
             sb.Append(')');
             return;
@@ -124,7 +131,7 @@ public static class ExecuteHelper
         var index = 0;
         foreach (var value in values)
         {
-            AppendInParameter(sb, cmd, namePrefix, digits, index, value, type);
+            AppendInParameter(sb, cmd, namePrefix, digits, index, value, binder);
             index++;
         }
         if (index == 0)
@@ -138,13 +145,48 @@ public static class ExecuteHelper
     // Emits one IN-list item: the separator (or the opening parenthesis for the first item), the
     // positional parameter name ({namePrefix}_{index}, single allocation), the bind, and the marker.
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
-    private static void AppendInParameter<T>(StringBuilder sb, DbCommand cmd, string namePrefix, Span<char> digits, int index, T value, DbType? type)
+    private static void AppendInParameter<T, TBinder>(StringBuilder sb, DbCommand cmd, string namePrefix, Span<char> digits, int index, T value, TBinder binder)
+        where TBinder : struct, IBinder<T>
     {
         sb.Append(index == 0 ? '(' : ',');
         index.TryFormat(digits, out var written, default, CultureInfo.InvariantCulture);
         var parameterName = String.Concat(namePrefix, "_", digits[..written]);
-        AddInParameter(cmd, parameterName, value, type);
+        binder.Bind(cmd, parameterName, value);
         sb.Append(parameterName);
+    }
+
+    private interface IBinder<in T>
+    {
+        void Bind(DbCommand cmd, string name, T value);
+    }
+
+    private readonly struct TypedBinder<T> : IBinder<T>
+    {
+        private readonly DbType? type;
+
+        private readonly int? size;
+
+        public TypedBinder(DbType? type, int? size)
+        {
+            this.type = type;
+            this.size = size;
+        }
+
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
+        public void Bind(DbCommand cmd, string name, T value) => AddInParameter(cmd, name, value, type, size);
+    }
+
+    private readonly struct DelegateBinder<T> : IBinder<T>
+    {
+        private readonly Action<DbCommand, string, T> bind;
+
+        public DelegateBinder(Action<DbCommand, string, T> bind)
+        {
+            this.bind = bind;
+        }
+
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
+        public void Bind(DbCommand cmd, string name, T value) => bind(cmd, name, value);
     }
 
     [MethodImpl(MethodImplOptions.AggressiveInlining)]

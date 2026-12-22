@@ -158,7 +158,6 @@ internal static class MySqlSourceBuilder
     // Build a DELETE: the WHERE clause uses the bind parameters (mapped to the key columns in order).
     private static void EmitDelete(SourceBuilder builder, MySqlDeleteModel model)
     {
-        var keyColumns = model.Columns.Where(static x => x.Flags.IsKey()).ToList();
         var bindParams = SqlEmit.BindParams(model.ValueParams);
 
         var sql = new StringBuilder();
@@ -172,8 +171,7 @@ internal static class MySqlSourceBuilder
                 {
                     sql.Append(" AND ");
                 }
-                var column = i < keyColumns.Count ? keyColumns[i].ColumnName : bindParams[i].ColumnName;
-                sql.Append(Quote(column)).Append(" = ").Append(model.BindMarker).Append(bindParams[i].Name);
+                sql.Append(Quote(bindParams[i].ColumnName)).Append(" = ").Append(model.BindMarker).Append(bindParams[i].Name);
             }
         }
 
@@ -231,7 +229,6 @@ internal static class MySqlSourceBuilder
             return;
         }
 
-        var keyColumns = model.Columns.Where(static x => x.Flags.IsKey()).ToList();
         var bindParams = SqlEmit.BindParams(model.ValueParams);
 
         var sql = new StringBuilder();
@@ -245,8 +242,7 @@ internal static class MySqlSourceBuilder
                 {
                     sql.Append(" AND ");
                 }
-                var column = i < keyColumns.Count ? keyColumns[i].ColumnName : bindParams[i].ColumnName;
-                sql.Append(Quote(column)).Append(" = ").Append(model.BindMarker).Append(bindParams[i].Name);
+                sql.Append(Quote(bindParams[i].ColumnName)).Append(" = ").Append(model.BindMarker).Append(bindParams[i].Name);
             }
         }
 

@@ -10,6 +10,5 @@ internal sealed record SqlServerDeleteModel(
     string MethodName,
     string TableName,
     EquatableArray<ParameterBinding> ValueParams,
-    EquatableArray<ColumnBinding> Columns,
     string? OutputColumns)
     : SqlServerMethodModel(MethodName, TableName, ValueParams);

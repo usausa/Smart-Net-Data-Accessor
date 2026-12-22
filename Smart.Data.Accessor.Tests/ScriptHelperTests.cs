@@ -37,7 +37,7 @@ public sealed class ScriptHelperTests
     [Fact]
     public void AnyOfArrayReturnsTrueOnlyWithElements()
     {
-        Assert.False(ScriptHelper.Any(null));
+        Assert.False(ScriptHelper.Any((int[]?)null));
         Assert.False(ScriptHelper.Any(Array.Empty<int>()));
         Assert.True(ScriptHelper.Any(new int[1]));
     }
@@ -48,5 +48,21 @@ public sealed class ScriptHelperTests
         Assert.False(ScriptHelper.Any((List<int>?)null));
         Assert.False(ScriptHelper.Any(new List<int>()));
         Assert.True(ScriptHelper.Any(new List<int> { 1 }));
+    }
+
+    [Fact]
+    public void AnyOfSetReturnsTrueOnlyWithElements()
+    {
+        Assert.False(ScriptHelper.Any((HashSet<int>?)null));
+        Assert.False(ScriptHelper.Any(new HashSet<int>()));
+        Assert.True(ScriptHelper.Any(new HashSet<int> { 1 }));
+    }
+
+    [Fact]
+    public void AnyOfEnumerableReturnsTrueOnlyWithElements()
+    {
+        Assert.False(ScriptHelper.Any<int>(null));
+        Assert.False(ScriptHelper.Any(Enumerable.Range(0, 3).Where(static x => x > 2)));
+        Assert.True(ScriptHelper.Any(Enumerable.Range(0, 3).Where(static x => x > 1)));
     }
 }

@@ -81,4 +81,56 @@ internal static class BuilderDiagnostics
         category: "Builder",
         defaultSeverity: DiagnosticSeverity.Warning,
         isEnabledByDefault: true);
+
+    public static DiagnosticDescriptor DbTypeAttributeConflict { get; } = new(
+        id: "SDA1009",
+        title: "Conflicting [DbType] attributes",
+        messageFormat: "[DbType] and [DbType<TEnum>] conflict. method=[{0}], property=[{1}]",
+        category: "Usage",
+        defaultSeverity: DiagnosticSeverity.Error,
+        isEnabledByDefault: true,
+        customTags: DiagnosticTags.NotSuppressible);
+
+    public static DiagnosticDescriptor DbTypeProviderEnumNotWhitelisted { get; } = new(
+        id: "SDA1010",
+        title: "TEnum is not whitelisted",
+        messageFormat: "[DbType<{0}>] TEnum is not in the provider whitelist. method=[{1}], property=[{2}]",
+        category: "Usage",
+        defaultSeverity: DiagnosticSeverity.Warning,
+        isEnabledByDefault: true);
+
+    public static DiagnosticDescriptor ConverterNotIValueConverter { get; } = new(
+        id: "SDA1011",
+        title: "Invalid converter type",
+        messageFormat: "Type does not implement IValueConverter<,>. type=[{0}], method=[{1}], property=[{2}]",
+        category: "Mapping",
+        defaultSeverity: DiagnosticSeverity.Error,
+        isEnabledByDefault: true,
+        customTags: DiagnosticTags.NotSuppressible);
+
+    public static DiagnosticDescriptor ConverterTClrMismatch { get; } = new(
+        id: "SDA1012",
+        title: "Converter TClr mismatch",
+        messageFormat: "Converter TClr does not match the property. method=[{0}], property=[{1}]",
+        category: "Mapping",
+        defaultSeverity: DiagnosticSeverity.Error,
+        isEnabledByDefault: true,
+        customTags: DiagnosticTags.NotSuppressible);
+
+    public static DiagnosticDescriptor ConverterStaticAbstractMissing { get; } = new(
+        id: "SDA1013",
+        title: "Converter implementation is missing",
+        messageFormat: "Static FromDb/ToDb implementation is missing. type=[{0}], method=[{1}], property=[{2}]",
+        category: "Mapping",
+        defaultSeverity: DiagnosticSeverity.Error,
+        isEnabledByDefault: true,
+        customTags: DiagnosticTags.NotSuppressible);
+
+    public static DiagnosticDescriptor TypeHandlerDuplicated { get; } = new(
+        id: "SDA1014",
+        title: "Multiple [TypeHandler] on same property",
+        messageFormat: "Only one [TypeHandler<>] is honored. method=[{0}], property=[{1}]",
+        category: "Mapping",
+        defaultSeverity: DiagnosticSeverity.Warning,
+        isEnabledByDefault: true);
 }

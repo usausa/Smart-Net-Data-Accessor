@@ -234,10 +234,10 @@ internal static class OracleModelBuilder
 
     private delegate OracleMethodModel? BuildMethod(MethodResolution resolution, MatchedMethod matched, List<DiagnosticInfo> diagnostics);
 
-    private static readonly (string Attribute, BuildMethod Build)[] Targets =
+    private static readonly (string Attribute, (ParameterPairing Pairing, BuildMethod Build) Target)[] Targets =
     [
-        (Ns + "InsertAttribute", BuildInsert),
-        (Ns + "SelectAttribute", BuildSelect),
+        (Ns + "InsertAttribute", (ParameterPairing.ByName, BuildInsert)),
+        (Ns + "SelectAttribute", (ParameterPairing.None, BuildSelect)),
         // ...
     ];
 
@@ -246,10 +246,10 @@ internal static class OracleModelBuilder
         var scan = ClassScanner.ResolveClass(context);
         var diagnostics = new List<DiagnosticInfo>();
         var methods = new List<OracleMethodModel>();
-        foreach (var (matched, build) in ClassScanner.EnumerateMethods(scan, Targets, diagnostics))
+        foreach (var (matched, (pairing, build)) in ClassScanner.EnumerateMethods(scan, Targets, diagnostics))
         {
             cancellation.ThrowIfCancellationRequested();
-            var resolution = MethodResolver.Resolve(in scan, matched.Method, matched.Attribute, matched.Naming, diagnostics, matched.Location);
+            var resolution = MethodResolver.Resolve(in scan, matched.Method, matched.Attribute, pairing, matched.Naming, diagnostics, matched.Location);
             // resolution → 種別毎の Build デリゲートで Model 化。プロバイダ固有の検証・診断もここで。
         }
         // OracleClassModel(equatable) を返す
@@ -258,9 +258,14 @@ internal static class OracleModelBuilder
 ```
 
 - **`ClassScanner`** が partial 検証・メソッド列挙・属性マッチを、**`MethodResolver`** が
-  メソッド形状（接続引数・値パラメータ・戻り値等）の解決と共通診断（SDA1001〜1008）を肩代わりする。
+  メソッド形状（接続引数・値パラメータ・戻り値等）の解決と共通診断（SDA1001〜1014）を肩代わりする。
   自前で書くのは「属性 → 種別 Model の変換」と**プロバイダ固有の検証**だけ。
 - 種別は enum で持たず、**属性名 → Build デリゲートの対応表**で分岐する（種別追加が表 1 行で済む）。
+- 表の各行は、`MethodResolver` が値パラメータとエンティティの列を組にする規則 **`ParameterPairing`** も
+  持つ。`KeysInOrder`（キー列を `[Key(order)]` の順に、その後ろは名前で。Delete・SelectSingle）、
+  `ByName`（列名で、大小を区別しない。Insert）、`None` のどれか。キーと組になった引数の `ColumnName` は
+  キー列の名前になる。組になった引数に `[DbType]`・`[AnsiString]`・`[SqlSize]`・`[TypeHandler]` が無く、
+  型が同じ（`Nullable` は見ない）なら、列の属性で解決する。SourceBuilder では組み直さず `ColumnName` を使う。
 
 ### Step 4 — Models（internal・equatable）
 
@@ -296,7 +301,7 @@ internal static class OracleSourceBuilder
 
 ### Step 6 — 診断
 
-- 共有診断（SDA1001〜1008：partial でない、builder 属性重複、エンティティ解決不能等）は
+- 共有診断（SDA1001〜1014：partial でない、builder 属性重複、エンティティ解決不能等）は
   `BuilderDiagnostics`（共有ソース）にあり、`ClassScanner`/`MethodResolver` が自動で出す。
 - **プロバイダ固有の診断はサードパーティ独自の ID プレフィックス**（例：`ORA0001`）で自前定義する。
   `SDA` 帯はコア/同梱プロバイダが採番管理しているため使わない。
@@ -357,12 +362,13 @@ internal static class OracleSourceBuilder
 | 部品 | 場所 | 役割 |
 | --- | --- | --- |
 | `ClassScanner` / `ClassScan` / `MatchedMethod` | `Shared/Builders/` | `[DataAccessor]` クラスの走査、対象メソッド×属性の列挙、partial 検証 |
-| `MethodResolver` / `MethodResolution` | 〃 | メソッド形状の解決（接続引数・値パラメータ・戻り値）と共通診断 |
-| `MappingResolver` / `ColumnBinding` / `ParameterBinding` | 〃 | エンティティ列の解決（`[Name]`/`[Key]`/`[DatabaseManaged]`/`[Ignore]`、`[TypeMap]`、converter 束縛） |
+| `MethodResolver` / `MethodResolution` / `ParameterPairing` | 〃 | メソッド形状の解決（接続引数・値パラメータと列の組・戻り値）と共通診断 |
+| `ColumnBinding` / `ParameterBinding` | 〃 | エンティティ列（`[Name]`/`[Key]`/`[DatabaseManaged]`/`[Ignore]`）と値パラメータの束縛。どちらも `ValueBindingResolver` が解決した `ValueBindingInfo` を持つ |
 | `SqlEmit` | 〃 | `__QueryBuilder` の開閉、`CommandText`、パラメータ束縛 emit（`QueryBuilderMethodSuffix` 定数もここ） |
 | `SourceOutput` | 〃 | ファイルヘッダ・partial class の外殻・診断報告・hint 名（サフィックス付き） |
-| `BuilderDiagnostics` | 〃 | 共有診断 SDA1001〜1008 |
-| `CodeExpressionHelper` | `Shared/Helpers/` | C# 文字列リテラル化（`StringLiteral`）、converter 呼び出し式 |
+| `BuilderDiagnostics` | 〃 | 共有診断 SDA1001〜1014 |
+| `ValueBindingResolver` / `ValueBindingInfo` | `Shared/Helpers/` | 値の `DbType`・サイズ・enum のキャスト・プロバイダーの `DbType`・converter（`[DbType]`・`[DbType<TEnum>]`・`[AnsiString]`・`[SqlSize]`・`[TypeHandler<>]`・`[TypeMap]`）を 1 つの優先順位で解決する。コア Generator とビルダーで共有 |
+| `CodeExpressionHelper` | 〃 | C# 文字列リテラル化（`StringLiteral`）、パラメータ束縛と converter 呼び出しの式 |
 | `ColumnAttributeHelper` / `MappingAttributeHelper` / `ConverterScopeHelper` | 〃 | 列属性・`[TypeMap]`・`[TypeHandler<>]` スコープの読み取り（コア Generator と同一規則） |
 | `NamingAttributeHelper` / `NameConverter` / `NamingConvention` | 〃 | `[Naming]` の解決（`[BindPrefix]` と同じ method → class → assembly）と、`ColumnAttributeHelper` / `MethodResolver` が適用する既定名変換（snake_case 等） |
 | `WellKnownTypeNames` | `Shared/` | 型名判定の定数 |

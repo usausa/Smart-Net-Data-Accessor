@@ -1,17 +1,16 @@
 namespace Smart.Data.Accessor.Shared.Builders;
 
+using Smart.Data.Accessor.Shared.Helpers;
+
 // メソッド値パラメータの束縛メタデータ(接続 / トランザクション / CancellationToken を除く)。単なる入れ物。
-// __QueryBuilder シグネチャと WHERE / VALUES / paging 束縛に使う。値パラメータは converter を持たない(DbType / enum のみ)。
+// __QueryBuilder シグネチャと WHERE / VALUES / paging 束縛に使う。
 // Method value-parameter binding metadata (excludes connection / transaction / CancellationToken; a plain container).
-// Used for the __QueryBuilder signature and WHERE / VALUES / paging bindings. Value parameters carry no converter (DbType / enum only).
+// Used for the __QueryBuilder signature and WHERE / VALUES / paging bindings.
 internal sealed record ParameterBinding(
     string Name,
     string TypeFullName,
     string ColumnName,
-    string? EnumUnderlyingFullName,
-    bool IsNullableEnum,
-    string? DbTypeExpression,
-    int? Size,
+    ValueBindingInfo Binding,
     ParameterFlags Flags);
 
 // 値パラメータのオプションフラグ(CLR 側のページング指定)。

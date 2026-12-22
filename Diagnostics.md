@@ -117,3 +117,9 @@
 | SDA1006 | ❌ Error | Entity has no property marked `[Key]`, which an `Update` (it would update every row), a Postgres `Upsert` or a SQL Server `Merge` requires | Mark the key property with `[Key]` |
 | SDA1007 | ⚠️ Warning | `[TypeMap]` declares a `DbType` that conflicts with `[TypeHandler<>]`; `[TypeHandler]` takes precedence | Remove the conflicting `[TypeMap]` `DbType` |
 | SDA1008 | ⚠️ Warning | Entity has no property marked `[Key]`, so a `Delete` / `SelectSingle` / MySQL `Upsert` builder uses the parameters or unique indexes instead of the key | Mark the key property with `[Key]` |
+| SDA1009 | ❌ Error | An entity property has both `[DbType(DbType)]` and `[DbType<TEnum>]` | Leave a single `[DbType]` attribute |
+| SDA1010 | ⚠️ Warning | An entity property `[DbType<TEnum>]` `TEnum` is not in the provider enum whitelist, so the provider-specific `DbType` assignment is skipped | Use a whitelisted provider enum |
+| SDA1011 | ❌ Error | An entity property converter type does not implement `IValueConverter<TDb, TClr>` (reported when the builder binds the entity's values) | Implement `IValueConverter<TDb, TClr>` |
+| SDA1012 | ❌ Error | An entity property converter declares a `TClr` that does not match the property type (reported when the builder binds the entity's values) | Align `TClr` with the property type |
+| SDA1013 | ❌ Error | An entity property converter type does not provide a static implementation of `FromDb`/`ToDb` (reported when the builder binds the entity's values) | Add the static `FromDb`/`ToDb` implementation |
+| SDA1014 | ⚠️ Warning | An entity property has multiple `[TypeHandler<>]` attributes; only one converter is honored (reported when the builder binds the entity's values) | Leave a single `[TypeHandler<>]` |

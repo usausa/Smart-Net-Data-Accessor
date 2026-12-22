@@ -252,10 +252,10 @@ internal static class OracleModelBuilder
 
     private delegate OracleMethodModel? BuildMethod(MethodResolution resolution, MatchedMethod matched, List<DiagnosticInfo> diagnostics);
 
-    private static readonly (string Attribute, BuildMethod Build)[] Targets =
+    private static readonly (string Attribute, (ParameterPairing Pairing, BuildMethod Build) Target)[] Targets =
     [
-        (Ns + "InsertAttribute", BuildInsert),
-        (Ns + "SelectAttribute", BuildSelect),
+        (Ns + "InsertAttribute", (ParameterPairing.ByName, BuildInsert)),
+        (Ns + "SelectAttribute", (ParameterPairing.None, BuildSelect)),
         // ...
     ];
 
@@ -264,10 +264,10 @@ internal static class OracleModelBuilder
         var scan = ClassScanner.ResolveClass(context);
         var diagnostics = new List<DiagnosticInfo>();
         var methods = new List<OracleMethodModel>();
-        foreach (var (matched, build) in ClassScanner.EnumerateMethods(scan, Targets, diagnostics))
+        foreach (var (matched, (pairing, build)) in ClassScanner.EnumerateMethods(scan, Targets, diagnostics))
         {
             cancellation.ThrowIfCancellationRequested();
-            var resolution = MethodResolver.Resolve(in scan, matched.Method, matched.Attribute, matched.Naming, diagnostics, matched.Location);
+            var resolution = MethodResolver.Resolve(in scan, matched.Method, matched.Attribute, pairing, matched.Naming, diagnostics, matched.Location);
             // resolution → per-kind Build delegate creates the model; provider-specific validation
             // and diagnostics also live here.
         }
@@ -278,10 +278,17 @@ internal static class OracleModelBuilder
 
 - **`ClassScanner`** covers partial validation, method enumeration and attribute matching;
   **`MethodResolver`** covers method-shape resolution (connection argument, value parameters,
-  return type) plus the shared diagnostics (SDA1001–1008). What you write yourself is only the
+  return type) plus the shared diagnostics (SDA1001–1014). What you write yourself is only the
   "attribute → per-kind model" conversion and **provider-specific validation**.
 - Kinds are not an enum but an **attribute-name → build-delegate table** (adding a kind is one
   table row).
+- Each row also names the **`ParameterPairing`** that `MethodResolver` uses to pair value
+  parameters with entity columns: `KeysInOrder` (key columns in `[Key(order)]` order, then by
+  name; Delete / SelectSingle), `ByName` (column name, case-insensitive; Insert) or `None`. A
+  parameter paired with a key takes the key's column name as its `ColumnName`; a paired parameter
+  without its own `[DbType]` / `[AnsiString]` / `[SqlSize]` / `[TypeHandler]` is resolved from the
+  column's attributes when the types match (ignoring `Nullable`). Emit `ColumnName` instead of
+  pairing again in the SourceBuilder.
 
 ### Step 4 — the Models (internal, equatable)
 
@@ -319,7 +326,7 @@ internal static class OracleSourceBuilder
 
 ### Step 6 — diagnostics
 
-- Shared diagnostics (SDA1001–1008: non-partial container, duplicated builder attributes,
+- Shared diagnostics (SDA1001–1014: non-partial container, duplicated builder attributes,
   unresolvable entity, ...) live in `BuilderDiagnostics` (shared source) and are raised by
   `ClassScanner`/`MethodResolver` automatically.
 - **Provider-specific diagnostics use your own ID prefix** (e.g. `ORA0001`). The `SDA` band is
@@ -381,12 +388,13 @@ internal static class OracleSourceBuilder
 | Part | Location | Role |
 | --- | --- | --- |
 | `ClassScanner` / `ClassScan` / `MatchedMethod` | `Shared/Builders/` | Scanning `[DataAccessor]` classes, enumerating method×attribute matches, partial validation |
-| `MethodResolver` / `MethodResolution` | 〃 | Method-shape resolution (connection argument, value params, return type) and shared diagnostics |
-| `MappingResolver` / `ColumnBinding` / `ParameterBinding` | 〃 | Entity-column resolution (`[Name]`/`[Key]`/`[DatabaseManaged]`/`[Ignore]`, `[TypeMap]`, converter binding) |
+| `MethodResolver` / `MethodResolution` / `ParameterPairing` | 〃 | Method-shape resolution (connection argument, value params and their pairing with columns, return type) and shared diagnostics |
+| `ColumnBinding` / `ParameterBinding` | 〃 | Entity-column (`[Name]`/`[Key]`/`[DatabaseManaged]`/`[Ignore]`) and value-parameter bindings, each holding the `ValueBindingInfo` from `ValueBindingResolver` |
 | `SqlEmit` | 〃 | Opening/closing `__QueryBuilder`, `CommandText`, parameter-binding emit (`QueryBuilderMethodSuffix` lives here) |
 | `SourceOutput` | 〃 | File header, partial-class shell, diagnostic reporting, hint name (with suffix) |
-| `BuilderDiagnostics` | 〃 | Shared diagnostics SDA1001–1008 |
-| `CodeExpressionHelper` | `Shared/Helpers/` | C# string literalisation (`StringLiteral`), converter-call expressions |
+| `BuilderDiagnostics` | 〃 | Shared diagnostics SDA1001–1014 |
+| `ValueBindingResolver` / `ValueBindingInfo` | `Shared/Helpers/` | One precedence for a value's `DbType` / size / enum cast / provider `DbType` / converter (`[DbType]`, `[DbType<TEnum>]`, `[AnsiString]`, `[SqlSize]`, `[TypeHandler<>]`, `[TypeMap]`), shared by the core generator and the builders |
+| `CodeExpressionHelper` | 〃 | C# string literalisation (`StringLiteral`), parameter-binding and converter-call expressions |
 | `ColumnAttributeHelper` / `MappingAttributeHelper` / `ConverterScopeHelper` | 〃 | Reading column attributes, `[TypeMap]`, `[TypeHandler<>]` scopes (identical rules to the core generator) |
 | `NamingAttributeHelper` / `NameConverter` / `NamingConvention` | 〃 | `[Naming]` resolution (method → class → assembly, like `[BindPrefix]`) and the default-name conversion (snake_case etc.) applied by `ColumnAttributeHelper` / `MethodResolver` |
 | `WellKnownTypeNames` | `Shared/` | Constants for type-name checks |

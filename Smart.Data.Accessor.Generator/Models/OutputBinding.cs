@@ -1,5 +1,7 @@
 namespace Smart.Data.Accessor.Generator.Models;
 
+using Smart.Data.Accessor.Shared.Helpers;
+
 internal sealed record OutputBinding(
     string ParameterName,
     string HandleName,
@@ -8,6 +10,4 @@ internal sealed record OutputBinding(
     // for POCO-argument properties; WritebackTypeFullName gives the read type.
     string? WritebackTarget = null,
     string? WritebackTypeFullName = null,
-    // when set, the OUT value is read as WritebackTypeFullName (= TDb) and converted via
-    // TConverter.FromDb before assignment to WritebackTarget.
-    string? ConverterTypeFullName = null);
+    ConverterInfo? Converter = null);

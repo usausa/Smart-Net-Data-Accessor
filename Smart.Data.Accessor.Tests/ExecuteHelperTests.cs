@@ -200,6 +200,36 @@ public sealed class ExecuteHelperTests
         }
     }
 
+    [Fact]
+    public void AddInParametersSetsDbTypeAndSize()
+    {
+        using var con = new MockDbConnection();
+        var cmd = con.CreateCommand();
+        var sb = new StringBuilder();
+
+        ExecuteHelper.AddInParameters(sb, cmd, "@p", Values("a", "b"), DbType.AnsiString, 20);
+
+        Assert.Equal("(@p_0,@p_1)", sb.ToString());
+        Assert.All(cmd.Parameters.Cast<MockDbParameter>(), static x =>
+        {
+            Assert.Equal(DbType.AnsiString, x.DbType);
+            Assert.Equal(20, x.Size);
+        });
+    }
+
+    [Fact]
+    public void AddInParametersBindsEachValue()
+    {
+        using var con = new MockDbConnection();
+        var cmd = con.CreateCommand();
+        var sb = new StringBuilder();
+
+        ExecuteHelper.AddInParameters(sb, cmd, "@p", Values(1, 2), static (c, n, v) => ExecuteHelper.AddInParameter(c, n, v * 10L));
+
+        Assert.Equal("(@p_0,@p_1)", sb.ToString());
+        Assert.Equal([10L, 20L], cmd.Parameters.Cast<MockDbParameter>().Select(static x => (long)x.Value!));
+    }
+
     // ---- AddOutParameter / AddInOutParameter / AddReturnValueParameter ----
 
     [Fact]

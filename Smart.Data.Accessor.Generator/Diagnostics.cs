@@ -360,7 +360,7 @@ internal static class Diagnostics
     // ==================================================================
     // SDA03xx — return shape / mapping / converter
     //
-    // Mapping / converter validation is wired by ConverterResolver, invoked from
+    // Mapping / converter validation is wired by ValueBindingResolver, invoked from
     // AccessorModelBuilder.BuildColumnInfos. Roslyn surfaces `static abstract` interface members as
     // IsAbstract && IsStatic; SDA0306 instead checks that the converter exposes accessible static
     // FromDb/ToDb (implicit interface implementation) so `TConverter.FromDb(...)` binds.

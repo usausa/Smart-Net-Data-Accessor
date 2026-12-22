@@ -11,7 +11,7 @@ public sealed class TypeMapAttribute : Attribute
 
     public DbType DbType { get; }
 
-    public int? Size { get; set; }
+    public int Size { get; set; }
 
     public TypeMapAttribute(Type clrType, DbType dbType)
     {

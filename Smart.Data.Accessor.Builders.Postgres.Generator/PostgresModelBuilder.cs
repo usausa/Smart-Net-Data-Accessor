@@ -15,16 +15,16 @@ internal static class PostgresModelBuilder
 
     private delegate PostgresMethodModel? BuildMethod(MethodResolution resolution, MatchedMethod matched, List<DiagnosticInfo> diagnostics);
 
-    private static readonly (string Attribute, BuildMethod Build)[] Targets =
+    private static readonly (string Attribute, (ParameterPairing Pairing, BuildMethod Build) Target)[] Targets =
     [
-        (Ns + "InsertAttribute", BuildInsert),
-        (Ns + "UpdateAttribute", BuildUpdate),
-        (Ns + "DeleteAttribute", BuildDelete),
-        (Ns + "CountAttribute", BuildCount),
-        (Ns + "SelectAttribute", BuildSelect),
-        (Ns + "SelectSingleAttribute", BuildSelectSingle),
-        (Ns + "TruncateAttribute", BuildTruncate),
-        (Ns + "UpsertAttribute", BuildUpsert)
+        (Ns + "InsertAttribute", (ParameterPairing.ByName, BuildInsert)),
+        (Ns + "UpdateAttribute", (ParameterPairing.None, BuildUpdate)),
+        (Ns + "DeleteAttribute", (ParameterPairing.KeysInOrder, BuildDelete)),
+        (Ns + "CountAttribute", (ParameterPairing.None, BuildCount)),
+        (Ns + "SelectAttribute", (ParameterPairing.None, BuildSelect)),
+        (Ns + "SelectSingleAttribute", (ParameterPairing.KeysInOrder, BuildSelectSingle)),
+        (Ns + "TruncateAttribute", (ParameterPairing.None, BuildTruncate)),
+        (Ns + "UpsertAttribute", (ParameterPairing.None, BuildUpsert))
     ];
 
     public static PostgresClassModel Build(GeneratorAttributeSyntaxContext context, CancellationToken cancellation)
@@ -32,10 +32,10 @@ internal static class PostgresModelBuilder
         var scan = ClassScanner.ResolveClass(context);
         var diagnostics = new List<DiagnosticInfo>();
         var methods = new List<PostgresMethodModel>();
-        foreach (var (matched, build) in ClassScanner.EnumerateMethods(scan, Targets, diagnostics))
+        foreach (var (matched, (pairing, build)) in ClassScanner.EnumerateMethods(scan, Targets, diagnostics))
         {
             cancellation.ThrowIfCancellationRequested();
-            var resolution = MethodResolver.Resolve(in scan, matched.Method, matched.Attribute, matched.Naming, diagnostics, matched.Location);
+            var resolution = MethodResolver.Resolve(in scan, matched.Method, matched.Attribute, pairing, matched.Naming, diagnostics, matched.Location);
             if (resolution is null)
             {
                 continue;
@@ -77,7 +77,7 @@ internal static class PostgresModelBuilder
         {
             diagnostics.Add(new DiagnosticInfo(BuilderDiagnostics.NoKeyForBuilder, matched.Location, resolution.EntityTypeName!, matched.Method.Name));
         }
-        return new(resolution.MethodName, resolution.TableName, resolution.ValueParams, resolution.Columns, ReadReturningColumns(matched.Attribute)) { BindMarker = matched.BindMarker };
+        return new(resolution.MethodName, resolution.TableName, resolution.ValueParams, ReadReturningColumns(matched.Attribute)) { BindMarker = matched.BindMarker };
     }
 
     private static PostgresCountModel BuildCount(MethodResolution resolution, MatchedMethod matched, List<DiagnosticInfo> diagnostics)
