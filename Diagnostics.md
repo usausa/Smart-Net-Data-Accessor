@@ -97,6 +97,8 @@
 | SDA0510 | ℹ️ Info | Method parameter (other than a connection, transaction or `CancellationToken`) is declared but never referenced in SQL | Remove the parameter, or reference it in SQL |
 | SDA0511 | ❌ Error | SQL parameter matches a property of more than one method parameter, and the method only gets a throwing implementation | Write the parameter name, as in `/*@ filter.Code */` |
 | SDA0512 | ❌ Error | SQL parameter matches both a property of a method parameter and a name imported by `!using` / `!helper`, and the method only gets a throwing implementation | Write the parameter name, as in `/*@ filter.Code */` |
+| SDA0513 | ⚠️ Warning | SQL parameter binds a property of a method parameter, and differs only in case from a method parameter, a member of the class or an `[Inject]` name | Write the parameter name, as in `/*@ entity.Version */`, or correct the case |
+| SDA0514 | ⚠️ Warning | SQL parameter binds a member of the class or an `[Inject]` name, and a method parameter also has a property of that name | Write the parameter name, as in `/*@ entity.Code */`; to keep the member, write `this.` or the type name, or rename it |
 
 ## DI registration
 
@@ -119,7 +121,7 @@
 | SDA1008 | ⚠️ Warning | Entity has no property marked `[Key]`, so a `Delete` / `SelectSingle` / MySQL `Upsert` builder uses the parameters or unique indexes instead of the key | Mark the key property with `[Key]` |
 | SDA1009 | ❌ Error | An entity property has both `[DbType(DbType)]` and `[DbType<TEnum>]` | Leave a single `[DbType]` attribute |
 | SDA1010 | ⚠️ Warning | An entity property `[DbType<TEnum>]` `TEnum` is not in the provider enum whitelist, so the provider-specific `DbType` assignment is skipped | Use a whitelisted provider enum |
-| SDA1011 | ❌ Error | An entity property converter type does not implement `IValueConverter<TDb, TClr>` (reported when the builder binds the entity's values) | Implement `IValueConverter<TDb, TClr>` |
-| SDA1012 | ❌ Error | An entity property converter declares a `TClr` that does not match the property type (reported when the builder binds the entity's values) | Align `TClr` with the property type |
-| SDA1013 | ❌ Error | An entity property converter type does not provide a static implementation of `FromDb`/`ToDb` (reported when the builder binds the entity's values) | Add the static `FromDb`/`ToDb` implementation |
-| SDA1014 | ⚠️ Warning | An entity property has multiple `[TypeHandler<>]` attributes; only one converter is honored (reported when the builder binds the entity's values) | Leave a single `[TypeHandler<>]` |
+| SDA1011 | ❌ Error | An entity property converter type does not implement `IValueConverter<TDb, TClr>` (reported when the builder binds the entity's values or a parameter uses the property's attributes, unless SDA0304 reports it for the result) | Implement `IValueConverter<TDb, TClr>` |
+| SDA1012 | ❌ Error | An entity property converter declares a `TClr` that does not match the property type (reported when the builder binds the entity's values or a parameter uses the property's attributes, unless SDA0305 reports it for the result) | Align `TClr` with the property type |
+| SDA1013 | ❌ Error | An entity property converter type does not provide a static implementation of `FromDb`/`ToDb` (reported when the builder binds the entity's values or a parameter uses the property's attributes, unless SDA0306 reports it for the result) | Add the static `FromDb`/`ToDb` implementation |
+| SDA1014 | ⚠️ Warning | An entity property has multiple `[TypeHandler<>]` attributes; only one converter is honored (reported when the builder binds the entity's values or a parameter uses the property's attributes, unless SDA0309 reports it for the result) | Leave a single `[TypeHandler<>]` |

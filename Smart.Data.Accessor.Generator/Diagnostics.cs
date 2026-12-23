@@ -656,6 +656,22 @@ internal static class Diagnostics
         isEnabledByDefault: true,
         customTags: DiagnosticTags.NotSuppressible);
 
+    public static DiagnosticDescriptor ImplicitPropertyCaseConflict { get; } = new(
+        id: "SDA0513",
+        title: "SQL parameter differs only in case from another name",
+        messageFormat: "SQL parameter binds a property of a method parameter, and differs only in case from another name. method=[{0}], parameter=[{1}], argument=[{2}], name=[{3}]",
+        category: "Sql",
+        defaultSeverity: DiagnosticSeverity.Warning,
+        isEnabledByDefault: true);
+
+    public static DiagnosticDescriptor ImplicitPropertyHiddenByMember { get; } = new(
+        id: "SDA0514",
+        title: "SQL parameter binds a member instead of a property",
+        messageFormat: "SQL parameter binds a member of the accessor, and a method parameter also has a property of that name. method=[{0}], parameter=[{1}], argument=[{2}]",
+        category: "Sql",
+        defaultSeverity: DiagnosticSeverity.Warning,
+        isEnabledByDefault: true);
+
     // ==================================================================
     // SDA06xx — DI registration method
     // ==================================================================

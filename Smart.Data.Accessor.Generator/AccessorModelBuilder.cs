@@ -345,6 +345,7 @@ internal static class AccessorModelBuilder
         }
 
         var injectNames = CollectInjectNames(classSymbol);
+        Dictionary<string, string>? accessorNames = null;
 
         // データメソッドの宣言と属性を検証し、実装に必要なモデルを構築する。
         // Validate data method declarations and attributes, building models for implementation.
@@ -699,10 +700,13 @@ internal static class AccessorModelBuilder
                 var implicitNames = default(EquatableArray<string>);
                 var implicitPathNames = default(EquatableArray<string>);
                 var implicitStaticMembers = default(EquatableArray<string>);
+                var implicitHiddenNames = default(EquatableArray<string>);
+                var implicitCaseNames = default(EquatableArray<string>);
                 var memberBindings = default(EquatableArray<MemberBinding>);
                 if (isTwoWaySql && (x.RefKind != RefKind.Out) && IsPocoParameter(x.Type))
                 {
-                    (implicitNames, implicitPathNames, implicitStaticMembers) = CollectImplicitNames(compilation, classSymbol, member, (INamedTypeSymbol)x.Type, injectNames);
+                    accessorNames ??= CollectAccessorNames(compilation, classSymbol, injectNames);
+                    (implicitNames, implicitPathNames, implicitStaticMembers, implicitHiddenNames, implicitCaseNames) = CollectImplicitNames(compilation, classSymbol, member, (INamedTypeSymbol)x.Type, injectNames, accessorNames);
                     memberBindings = BuildMemberBindings(compilation, bindingScope, (INamedTypeSymbol)x.Type);
                 }
 
@@ -721,6 +725,8 @@ internal static class AccessorModelBuilder
                     implicitNames,
                     implicitPathNames,
                     implicitStaticMembers,
+                    implicitHiddenNames,
+                    implicitCaseNames,
                     memberBindings);
             }).ToList();
 
@@ -1247,17 +1253,6 @@ internal static class AccessorModelBuilder
             fallbacks.ToArray());
     }
 
-    private static bool IsWritable(IMethodSymbol setter, IAssemblySymbol assembly) =>
-        setter.DeclaredAccessibility switch
-        {
-            Accessibility.Public => true,
-            Accessibility.Internal or Accessibility.ProtectedOrInternal => setter.ContainingAssembly.GivesAccessTo(assembly),
-            _ => false
-        };
-
-    private static bool IsObsoleteError(ISymbol symbol) =>
-        symbol.IsObsolete(out var isError) && isError;
-
     private static string GetImplementationSignature(IMethodSymbol method) =>
         method.DeclaringSyntaxReferences.FirstOrDefault()?.GetSyntax() is MethodDeclarationSyntax definition
             ? method.GetImplementationSignature(definition)
@@ -1308,16 +1303,39 @@ internal static class AccessorModelBuilder
         return names;
     }
 
-    private static (EquatableArray<string> Names, EquatableArray<string> PathNames, EquatableArray<string> StaticMembers) CollectImplicitNames(
+    private static Dictionary<string, string> CollectAccessorNames(Compilation compilation, INamedTypeSymbol classSymbol, HashSet<string> injectNames)
+    {
+        var names = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
+        foreach (var name in injectNames)
+        {
+            names[name] = name;
+        }
+        for (var current = classSymbol; current is not null; current = current.BaseType)
+        {
+            foreach (var member in current.GetMembers())
+            {
+                if ((member is IPropertySymbol { IsIndexer: false } or IFieldSymbol or IEventSymbol) &&
+                    member.CanBeReferencedByName &&
+                    compilation.IsSymbolAccessibleWithin(member, classSymbol))
+                {
+                    names[member.Name] = member.Name;
+                }
+            }
+        }
+        return names;
+    }
+
+    private static (EquatableArray<string> Names, EquatableArray<string> PathNames, EquatableArray<string> StaticMembers, EquatableArray<string> HiddenNames, EquatableArray<string> CaseNames) CollectImplicitNames(
         Compilation compilation,
         INamedTypeSymbol classSymbol,
         IMethodSymbol method,
         INamedTypeSymbol type,
-        HashSet<string> injectNames)
+        HashSet<string> injectNames,
+        Dictionary<string, string> accessorNames)
     {
         if (method.Locations.FirstOrDefault() is not { SourceTree: { } tree } location)
         {
-            return (default, default, default);
+            return (default, default, default, default, default);
         }
 
         var semanticModel = compilation.GetSemanticModel(tree);
@@ -1326,23 +1344,37 @@ internal static class AccessorModelBuilder
         var pathNames = new List<string>();
         var staticMembers = new List<string>();
         var staticMemberSet = new HashSet<string>(StringComparer.Ordinal);
+        var hiddenNames = new List<string>();
+        var caseNames = new List<string>();
         foreach (var property in EntityPropertyHelper.GetInstanceProperties(type))
         {
             if ((property.GetMethod is not { } getter) ||
                 !compilation.IsSymbolAccessibleWithin(getter, classSymbol) ||
-                injectNames.Contains(property.Name) ||
-                names.Contains(property.Name))
+                names.Contains(property.Name) ||
+                hiddenNames.Contains(property.Name))
             {
+                continue;
+            }
+
+            if (injectNames.Contains(property.Name))
+            {
+                hiddenNames.Add(property.Name);
                 continue;
             }
 
             var symbols = semanticModel.LookupSymbols(position, name: property.Name);
             if (symbols.Any(static x => x.Kind is SymbolKind.Field or SymbolKind.Property or SymbolKind.Event or SymbolKind.Local or SymbolKind.Parameter or SymbolKind.RangeVariable))
             {
+                hiddenNames.Add(property.Name);
                 continue;
             }
 
             names.Add(property.Name);
+            if (accessorNames.TryGetValue(property.Name, out var caseName))
+            {
+                caseNames.Add(caseName);
+            }
+
             if (!symbols.All(static x => x.Kind is SymbolKind.Method or SymbolKind.NamedType))
             {
                 continue;
@@ -1357,7 +1389,7 @@ internal static class AccessorModelBuilder
                 }
             }
         }
-        return (new EquatableArray<string>(names), new EquatableArray<string>(pathNames), new EquatableArray<string>(staticMembers));
+        return (new EquatableArray<string>(names), new EquatableArray<string>(pathNames), new EquatableArray<string>(staticMembers), new EquatableArray<string>(hiddenNames), new EquatableArray<string>(caseNames));
     }
 
     private static IEnumerable<string> EnumerateStaticMemberPaths(SemanticModel semanticModel, int position, INamedTypeSymbol type) =>
@@ -1882,8 +1914,7 @@ internal static class AccessorModelBuilder
         var infos = new List<ColumnInfo>();
         foreach (var property in properties)
         {
-            if ((property.DeclaredAccessibility != Accessibility.Public) || property.IsStatic || (property.SetMethod is null) ||
-                !IsWritable(property.SetMethod, method.ContainingAssembly) || IsObsoleteError(property))
+            if (!EntityPropertyHelper.IsSettable(property, method.ContainingAssembly))
             {
                 // 非 public の required メンバはマップしないが、初期化子で default! を設定しないと生成コードが
                 // CS9035 で壊れる（required は包含型と同等以上の可視性が言語規則で保証されるため、同一アセンブリの
@@ -1920,7 +1951,7 @@ internal static class AccessorModelBuilder
             // `new T { ... }` 側で設定する（欠落列は default(プロパティ型)。settable プロパティの「設定しない」とは異なる）。
             // An init-only / required property can only be set inside an object initializer, so the row mapper
             // assigns it in `new T { ... }` (an absent column receives a property-typed default, unlike plain settable properties).
-            var requiresInitOnlySet = property.SetMethod.IsInitOnly || property.IsRequired;
+            var requiresInitOnlySet = (property.SetMethod is { IsInitOnly: true }) || property.IsRequired;
             infos.Add(new ColumnInfo(CSharpIdentifier.Escape(name), column, typeName, typedReader, enumCast, skipNullCheck, converter, enumUnderlyingCast, requiresInitOnlySet));
         }
         return (infos, false);
@@ -2242,7 +2273,7 @@ internal static class AccessorModelBuilder
         var list = new List<PocoBindProperty>();
         foreach (var property in EntityPropertyHelper.GetInstanceProperties(pocoType))
         {
-            if ((property.DeclaredAccessibility != Accessibility.Public) || (property.GetMethod is null) || IsObsoleteError(property))
+            if ((property.DeclaredAccessibility != Accessibility.Public) || (property.GetMethod is null) || EntityPropertyHelper.IsObsoleteError(property))
             {
                 continue;
             }
@@ -2487,7 +2518,7 @@ internal static class AccessorModelBuilder
             known.Add("@" + parameter.Name);
         }
         var ambiguousNames = new HashSet<string>(StringComparer.Ordinal);
-        nodes = BindImplicitProperties(nodes, parameters, known, implicitBindings, ambiguousNames, location);
+        nodes = BindImplicitProperties(nodes, parameters, known, implicitBindings, ambiguousNames, diagnostics, methodName, location);
         var paramMap = parameters.ToDictionary(x => x.Name, x => x, StringComparer.Ordinal);
         var result = NodeEmitter.Emit(
             nodes,
@@ -2625,9 +2656,11 @@ internal static class AccessorModelBuilder
         HashSet<string> known,
         List<ImplicitBinding> implicitBindings,
         HashSet<string> ambiguousNames,
+        List<DiagnosticInfo> diagnostics,
+        string methodName,
         LocationInfo? location)
     {
-        if (!parameters.Any(static x => x.ImplicitNames.Count > 0))
+        if (!parameters.Any(static x => (x.ImplicitNames.Count > 0) || (x.ImplicitHiddenNames.Count > 0)))
         {
             return nodes;
         }
@@ -2650,6 +2683,10 @@ internal static class AccessorModelBuilder
                 .ToArray();
             if (candidates.Length == 0)
             {
+                if (FindHiddenOwners(parameters, name) is { } owners)
+                {
+                    diagnostics.Add(new DiagnosticInfo(Diagnostics.ImplicitPropertyHiddenByMember, location, methodName, name, owners));
+                }
                 result.Add(node);
                 continue;
             }
@@ -2661,6 +2698,10 @@ internal static class AccessorModelBuilder
 
             if (candidates.Length == 1)
             {
+                if (FindCaseName(parameters, name) is { } caseName)
+                {
+                    diagnostics.Add(new DiagnosticInfo(Diagnostics.ImplicitPropertyCaseConflict, location, methodName, name, candidates[0], caseName));
+                }
                 result.Add(new ParameterNode(CSharpIdentifier.Escape(candidates[0]) + "." + parameterNode.Name, parameterNode.IsMultiple));
             }
             else
@@ -2704,6 +2745,48 @@ internal static class AccessorModelBuilder
             index++;
         }
         return index;
+    }
+
+    private static string? FindHiddenOwners(IReadOnlyList<ParameterModel> parameters, string name)
+    {
+        string? owners = null;
+        // ReSharper disable once ForCanBeConvertedToForeach
+        for (var i = 0; i < parameters.Count; i++)
+        {
+            foreach (var hiddenName in parameters[i].ImplicitHiddenNames)
+            {
+                if (String.Equals(hiddenName, name, StringComparison.Ordinal))
+                {
+                    owners = owners is null ? parameters[i].Name : owners + ", " + parameters[i].Name;
+                    break;
+                }
+            }
+        }
+        return owners;
+    }
+
+    private static string? FindCaseName(IReadOnlyList<ParameterModel> parameters, string name)
+    {
+        // ReSharper disable once ForCanBeConvertedToForeach
+        for (var i = 0; i < parameters.Count; i++)
+        {
+            if (!parameters[i].IsCancellationToken && String.Equals(parameters[i].Name, name, StringComparison.OrdinalIgnoreCase))
+            {
+                return parameters[i].Name;
+            }
+        }
+        // ReSharper disable once ForCanBeConvertedToForeach
+        for (var i = 0; i < parameters.Count; i++)
+        {
+            foreach (var caseName in parameters[i].ImplicitCaseNames)
+            {
+                if (String.Equals(caseName, name, StringComparison.OrdinalIgnoreCase))
+                {
+                    return caseName;
+                }
+            }
+        }
+        return null;
     }
 
     private static MemberBinding? FindMemberBinding(Dictionary<string, ParameterModel> paramMap, string name)

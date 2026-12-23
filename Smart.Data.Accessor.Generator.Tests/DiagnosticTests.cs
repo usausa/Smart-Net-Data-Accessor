@@ -1,5 +1,6 @@
 namespace Smart.Data.Accessor.Generator.Tests;
 
+using System.Globalization;
 using System.Reflection;
 
 using Microsoft.CodeAnalysis;
@@ -1773,10 +1774,19 @@ public partial class DiagnosticTests
         Assert.Equal(["SDA0304"], diagnostics.Select(static x => x.Id));
     }
 
-    [Fact]
-    public void BuilderKeyParameterDoesNotRepeatReaderConverterDiagnostic()
+    [Theory]
+    [InlineData("[QueryFirstOrDefault] public partial Entity? Get(long id);")]
+    [InlineData("[QueryFirstOrDefault] public partial Task<Entity?> GetAsync(long id);")]
+    [InlineData("[QueryFirstOrDefault] public partial ValueTask<Entity?> GetAsync(long id);")]
+    [InlineData("[Query] public partial List<Entity> List(long id);")]
+    [InlineData("[Query] public partial IAsyncEnumerable<Entity> List(long id, [EnumeratorCancellation] CancellationToken cancel = default);")]
+    public void BuilderKeyParameterDoesNotRepeatReaderConverterDiagnostic(string method)
     {
-        const string source = """
+        var source = $$"""
+            using System.Collections.Generic;
+            using System.Runtime.CompilerServices;
+            using System.Threading;
+            using System.Threading.Tasks;
             using Smart.Data.Accessor.Attributes;
 
             internal sealed class NotAConverter
@@ -1794,14 +1804,213 @@ public partial class DiagnosticTests
             internal sealed partial class Accessor
             {
                 [SelectSingle(typeof(Entity), Table = "T")]
-                [QueryFirstOrDefault]
-                public partial Entity? Get(long id);
+                {{method}}
             }
             """;
 
         var diagnostics = GeneratorTestHelper.GetDiagnostics(source);
 
         Assert.Equal(["SDA0304"], diagnostics.Select(static x => x.Id));
+    }
+
+    [Theory]
+    [InlineData("[TypeHandler(typeof(NotAConverter))] public long Value { get; set; }", "long", "SDA1011")]
+    [InlineData("[TypeHandler(typeof(TicksConverter))] public string Value { get; set; } = string.Empty;", "string", "SDA1012")]
+    [InlineData("[TypeHandler(typeof(ExplicitConverter))] public DateTime Value { get; set; }", "DateTime", "SDA1013")]
+    [InlineData("[TypeHandler(typeof(TicksConverter))][TypeHandler(typeof(TicksConverter))] public DateTime Value { get; set; }", "DateTime", "SDA1014")]
+    public void BuilderKeyParameterBorrowingBrokenConverterEmitsDiagnostic(string property, string type, string id)
+    {
+        var source = $$"""
+            using System;
+            using Smart.Data.Accessor.Attributes;
+            using Smart.Data.Accessor.Converters;
+
+            internal sealed class NotAConverter
+            {
+            }
+
+            internal sealed class TicksConverter : IValueConverter<long, DateTime>
+            {
+                public static DateTime FromDb(long value) => new(value);
+                public static long ToDb(DateTime value) => value.Ticks;
+            }
+
+            internal sealed class ExplicitConverter : IValueConverter<long, DateTime>
+            {
+                static DateTime IValueConverter<long, DateTime>.FromDb(long value) => new(value);
+                static long IValueConverter<long, DateTime>.ToDb(DateTime value) => value.Ticks;
+            }
+
+            internal sealed class Entity
+            {
+                [Key]
+                {{property}}
+            }
+
+            [DataAccessor]
+            internal sealed partial class Accessor
+            {
+                [Delete(typeof(Entity), Table = "T")]
+                [Execute]
+                public partial int Delete({{type}} value);
+            }
+            """;
+
+        var diagnostics = GeneratorTestHelper.GetDiagnostics(source);
+
+        Assert.Equal([id], diagnostics.Select(static x => x.Id));
+    }
+
+    [Theory]
+    [InlineData("[Delete(typeof(Entity), Table = \"T\")][Execute] public partial int Delete(long id, long value);")]
+    [InlineData("[Insert(typeof(Entity), Table = \"T\")][Execute] public partial int Insert(long id, long value);")]
+    [InlineData("[MySqlReplace(typeof(Entity), Table = \"T\")][Execute] public partial int Replace(long id, long value);")]
+    [InlineData("[MySqlInsertIgnore(typeof(Entity), Table = \"T\")][Execute] public partial int InsertIgnore(long id, long value);")]
+    [InlineData("[SelectSingle(typeof(Entity), Table = \"T\")][QueryFirstOrDefault] public partial Summary? Get(long id, long value);")]
+    public void BuilderNamedParameterBorrowingBrokenConverterEmitsDiagnostic(string method)
+    {
+        var source = $$"""
+            using Smart.Data.Accessor.Attributes;
+
+            internal sealed class NotAConverter
+            {
+            }
+
+            internal sealed class Entity
+            {
+                [Key]
+                public long Id { get; set; }
+
+                [TypeHandler(typeof(NotAConverter))]
+                public long Value { get; set; }
+            }
+
+            internal sealed class Summary
+            {
+                public long Id { get; set; }
+            }
+
+            [DataAccessor]
+            internal sealed partial class Accessor
+            {
+                {{method}}
+            }
+            """;
+
+        var diagnostics = GeneratorTestHelper.GetDiagnostics(source);
+
+        Assert.Equal(["SDA1011"], diagnostics.Select(static x => x.Id));
+    }
+
+    [Theory]
+    [InlineData("internal sealed class Entity { [Key][TypeHandler(typeof(NotAConverter))] public long Id { get; } public long Value { get; set; } }", "Get(long id)", "SDA1011")]
+    [InlineData("internal sealed class Entity { [Key][TypeHandler(typeof(NotAConverter))] public long Id { get; private set; } public long Value { get; set; } }", "Get(long id)", "SDA1011")]
+    [InlineData("internal sealed class Entity { [Key][TypeHandler(typeof(NotAConverter))] public long Id { get; init; } public long Value { get; set; } }", "Get(long id)", "SDA0304")]
+    [InlineData("internal sealed record Entity([property: Key][property: TypeHandler(typeof(NotAConverter))] long Id);", "Get(long id)", "SDA0304,SDA0312")]
+    [InlineData("internal sealed record Entity([property: Key] long Id) { [TypeHandler(typeof(NotAConverter))] public long Value { get; set; } }", "Get(long id, long value)", "SDA0312,SDA1011")]
+    public void BuilderSelectSingleReportsBorrowedConverterOnce(string entity, string method, string ids)
+    {
+        var source = $$"""
+            using Smart.Data.Accessor.Attributes;
+
+            internal sealed class NotAConverter
+            {
+            }
+
+            {{entity}}
+
+            [DataAccessor]
+            internal sealed partial class Accessor
+            {
+                [SelectSingle(typeof(Entity), Table = "T")]
+                [QueryFirstOrDefault]
+                public partial Entity? {{method}};
+            }
+            """;
+
+        var diagnostics = GeneratorTestHelper.GetDiagnostics(source);
+
+        Assert.Equal(ids.Split(','), diagnostics.Select(static x => x.Id).Order(StringComparer.Ordinal));
+    }
+
+    [Fact]
+    public void BuilderKeyParameterDoesNotRepeatColumnDbTypeDiagnostic()
+    {
+        const string source = """
+            using System;
+            using System.Data;
+            using Smart.Data.Accessor.Attributes;
+            using Smart.Data.Accessor.Converters;
+
+            internal sealed class TicksConverter : IValueConverter<long, DateTime>
+            {
+                public static DateTime FromDb(long value) => new(value);
+                public static long ToDb(DateTime value) => value.Ticks;
+            }
+
+            internal sealed class Entity
+            {
+                [Key]
+                [DbType(DbType.Int64)]
+                [DbType<DbType>(DbType.Int64)]
+                [TypeHandler(typeof(TicksConverter))]
+                public DateTime Id { get; set; }
+            }
+
+            [DataAccessor]
+            internal sealed partial class Accessor
+            {
+                [Delete(typeof(Entity), Table = "T")]
+                [Execute]
+                public partial int Delete(DateTime id);
+            }
+            """;
+
+        var diagnostics = GeneratorTestHelper.GetDiagnostics(source);
+
+        Assert.Equal(["SDA1009"], diagnostics.Select(static x => x.Id));
+    }
+
+    [Theory]
+    [InlineData("[TypeHandler(typeof(NotAConverter))]", "", "[TypeHandler(typeof(NotAConverter))] long id", "SDA0304")]
+    [InlineData("", "[TypeHandler(typeof(ExplicitConverter))]", "long id", "SDA0306")]
+    public void BuilderKeyParameterDoesNotRepeatParameterConverterDiagnostic(string property, string scope, string parameter, string id)
+    {
+        var source = $$"""
+            using System;
+            using Smart.Data.Accessor.Attributes;
+            using Smart.Data.Accessor.Converters;
+
+            internal sealed class NotAConverter
+            {
+            }
+
+            internal sealed class ExplicitConverter : IValueConverter<DateTime, long>
+            {
+                static long IValueConverter<DateTime, long>.FromDb(DateTime value) => value.Ticks;
+                static DateTime IValueConverter<DateTime, long>.ToDb(long value) => new(value);
+            }
+
+            internal sealed class Entity
+            {
+                [Key]
+                {{property}}
+                public long Id { get; set; }
+            }
+
+            [DataAccessor]
+            internal sealed partial class Accessor
+            {
+                [Delete(typeof(Entity), Table = "T")]
+                [Execute]
+                {{scope}}
+                public partial int Delete({{parameter}});
+            }
+            """;
+
+        var diagnostics = GeneratorTestHelper.GetDiagnostics(source);
+
+        Assert.Equal([id], diagnostics.Select(static x => x.Id));
     }
 
     [Fact]
@@ -2455,6 +2664,271 @@ public partial class DiagnosticTests
 
         Assert.Contains("SDA0512", result);
         Assert.DoesNotContain(result, static x => x.StartsWith("CS", StringComparison.Ordinal));
+    }
+
+    [Fact]
+    public void Sda0513PropertyDiffersInCaseFromParameterEmitsWarning()
+    {
+        const string source = """
+            using Smart.Data.Accessor.Attributes;
+
+            public sealed class Param
+            {
+                public int Id { get; set; }
+
+                public int Version { get; set; }
+            }
+
+            [DataAccessor]
+            internal sealed partial class Accessor
+            {
+                [Execute]
+                public partial int Update(Param entity, int? version);
+            }
+            """;
+        var sql = ("Accessor.Update", "update Data set Version = /*@ Version */0 + 1 where Id = /*@ Id */0 /*% if (IsNotNull(version)) { */ and Version = /*@ Version */0 /*% } */");
+
+        var result = GeneratorTestHelper.GetProblemIds(source, sql);
+        var diagnostic = GeneratorTestHelper.GetDiagnostics(source, sql).Single(static x => x.Id == "SDA0513");
+
+        Assert.Equal(["SDA0513"], result);
+        Assert.Equal(DiagnosticSeverity.Warning, diagnostic.Severity);
+        Assert.Contains("parameter=[Version], argument=[entity], name=[version]", diagnostic.GetMessage(CultureInfo.InvariantCulture), StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public void Sda0513InlineSqlPropertyDiffersInCaseFromParameterEmitsWarning()
+    {
+        const string source = """
+            using Smart.Data.Accessor.Attributes;
+
+            public sealed class Param
+            {
+                public int Id { get; set; }
+
+                public int Version { get; set; }
+            }
+
+            [DataAccessor]
+            internal sealed partial class Accessor
+            {
+                [Execute]
+                [Sql("update Data set Version = Version + 1 where Id = /*@ Id */0 /*% if (IsNotNull(version)) { */ and Version = /*@ Version */0 /*% } */")]
+                public partial int Update(Param entity, int? version);
+            }
+            """;
+
+        var result = GeneratorTestHelper.GetProblemIds(source);
+
+        Assert.Equal(["SDA0513"], result);
+    }
+
+    [Fact]
+    public void Sda0513PropertyDiffersInCaseFromMemberEmitsWarning()
+    {
+        const string source = """
+            using Smart.Data.Accessor.Attributes;
+
+            public sealed class Param
+            {
+                public int Code { get; set; }
+
+                public int Limit { get; set; }
+            }
+
+            [DataAccessor]
+            internal sealed partial class Accessor
+            {
+                private const int limit = 10;
+
+                [Execute]
+                public partial int Delete(Param parameter);
+            }
+            """;
+        var sql = ("Accessor.Delete", "delete from Data where Code = /*@ Code */0 and Rows < /*@ Limit */0");
+
+        var result = GeneratorTestHelper.GetProblemIds(source, sql);
+        var diagnostic = GeneratorTestHelper.GetDiagnostics(source, sql).Single(static x => x.Id == "SDA0513");
+
+        Assert.Equal(["SDA0513"], result);
+        Assert.Contains("parameter=[Limit], argument=[parameter], name=[limit]", diagnostic.GetMessage(CultureInfo.InvariantCulture), StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public void Sda0513PropertyDiffersInCaseFromInjectNameEmitsWarning()
+    {
+        const string source = """
+            using System;
+            using Smart.Data.Accessor.Attributes;
+
+            public sealed class Param
+            {
+                public DateTimeOffset Clock { get; set; }
+            }
+
+            [DataAccessor]
+            [Inject(typeof(TimeProvider), "clock")]
+            internal sealed partial class Accessor
+            {
+                [Execute]
+                public partial int Delete(Param parameter);
+            }
+            """;
+        var sql = ("Accessor.Delete", "delete from Data where Updated < /*@ Clock */0 and Created < /*@ clock.GetUtcNow() */0");
+
+        var result = GeneratorTestHelper.GetProblemIds(source, sql);
+        var diagnostic = GeneratorTestHelper.GetDiagnostics(source, sql).Single(static x => x.Id == "SDA0513");
+
+        Assert.Equal(["SDA0513"], result);
+        Assert.Contains("parameter=[Clock], argument=[parameter], name=[clock]", diagnostic.GetMessage(CultureInfo.InvariantCulture), StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public void Sda0513ParameterNameWithPropertyDoesNotEmitWarning()
+    {
+        const string source = """
+            using Smart.Data.Accessor.Attributes;
+
+            public sealed class Param
+            {
+                public int Id { get; set; }
+
+                public int Version { get; set; }
+            }
+
+            [DataAccessor]
+            internal sealed partial class Accessor
+            {
+                [Execute]
+                public partial int Update(Param entity, int? version);
+            }
+            """;
+
+        var result = GeneratorTestHelper.GetProblemIds(source, ("Accessor.Update", "update Data set Version = Version + 1 where Id = /*@ Id */0 /*% if (IsNotNull(version)) { */ and Version = /*@ entity.Version */0 /*% } */"));
+
+        Assert.Empty(result);
+    }
+
+    [Fact]
+    public void Sda0513CancellationTokenDoesNotEmitWarning()
+    {
+        const string source = """
+            using System.Threading;
+            using System.Threading.Tasks;
+            using Smart.Data.Accessor.Attributes;
+
+            public sealed class Param
+            {
+                public string? Token { get; set; }
+            }
+
+            [DataAccessor]
+            internal sealed partial class Accessor
+            {
+                [Execute]
+                [Sql("delete from Data where Token = /*@ Token */'x'")]
+                public partial Task<int> DeleteAsync(Param parameter, CancellationToken token);
+            }
+            """;
+
+        var result = GeneratorTestHelper.GetProblemIds(source);
+
+        Assert.Empty(result);
+    }
+
+    [Fact]
+    public void Sda0514MemberHidesPropertyPathEmitsWarning()
+    {
+        const string source = """
+            using Smart.Data.Accessor.Attributes;
+
+            public sealed class Range
+            {
+                public int Max { get; set; }
+            }
+
+            public sealed class Param
+            {
+                public int Code { get; set; }
+
+                public Range? Limit { get; set; }
+            }
+
+            [DataAccessor]
+            internal sealed partial class Accessor
+            {
+                private static readonly Range Limit = new() { Max = 10 };
+
+                [Execute]
+                public partial int Delete(Param first, Param second);
+            }
+            """;
+        var sql = ("Accessor.Delete", "delete from Data where Rows < /*@ Limit.Max */0 and A = /*@ first.Code */0 and B = /*@ second.Code */0");
+
+        var result = GeneratorTestHelper.GetProblemIds(source, sql);
+        var diagnostic = GeneratorTestHelper.GetDiagnostics(source, sql).Single(static x => x.Id == "SDA0514");
+
+        Assert.Equal(["SDA0514"], result);
+        Assert.Equal(DiagnosticSeverity.Warning, diagnostic.Severity);
+        Assert.Contains("parameter=[Limit], argument=[first, second]", diagnostic.GetMessage(CultureInfo.InvariantCulture), StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public void Sda0514MemberHidesOnlyPropertyEmitsWarning()
+    {
+        const string source = """
+            using Smart.Data.Accessor.Attributes;
+
+            public sealed class Param
+            {
+                public int Code { get; set; }
+            }
+
+            [DataAccessor]
+            internal sealed partial class Accessor
+            {
+                private static int Code => 1;
+
+                [Execute]
+                public partial int Delete(Param parameter);
+            }
+            """;
+
+        var result = GeneratorTestHelper.GetProblemIds(source, ("Accessor.Delete", "delete from Data where A = /*@ Code */0 and B = /*@ Code */0 and C = /*@ parameter.Code */0"));
+
+        Assert.Equal(["SDA0514"], result);
+    }
+
+    [Fact]
+    public void Sda0514QualifiedMemberDoesNotEmitWarning()
+    {
+        const string source = """
+            using Smart.Data.Accessor.Attributes;
+
+            public sealed class Param
+            {
+                public string? Code { get; set; }
+
+                public string? Kind { get; set; }
+
+                public string? Name { get; set; }
+            }
+
+            [DataAccessor]
+            internal sealed partial class Accessor
+            {
+                private static string Kind => "k";
+
+                private string Code => "x";
+
+                [Execute]
+                public partial int Update(Param parameter);
+            }
+            """;
+
+        var result = GeneratorTestHelper.GetProblemIds(source, ("Accessor.Update", "update T set Name = /*@ Name */'a' where Code = /*@ this.Code */'x' and Kind = /*@ Accessor.Kind */'k'"));
+
+        Assert.Empty(result);
     }
 
     [Fact]

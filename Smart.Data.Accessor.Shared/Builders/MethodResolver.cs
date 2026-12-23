@@ -68,7 +68,19 @@ internal static class MethodResolver
         var columns = entityColumns
             .Select(x => ResolveColumn(x, scope, entityParam is not null, diagnostics, location))
             .ToArray();
-        var valueParams = ResolveValueParams(valueParamSymbols, entityColumns, pairing, scope, naming);
+        var borrowedProblems = new List<(IPropertySymbol Property, ValueBindingProblem Problem)>();
+        var valueParams = ResolveValueParams(valueParamSymbols, entityColumns, pairing, scope, naming, borrowedProblems);
+        if ((entityType is not null) && (entityParam is null) && (borrowedProblems.Count > 0))
+        {
+            var returnsEntity = ReturnsEntity(method.ReturnType, entityType);
+            foreach (var (property, problem) in borrowedProblems)
+            {
+                if (!returnsEntity || !EntityPropertyHelper.IsMapped(entityType, property, method.ContainingAssembly))
+                {
+                    diagnostics.Add(ToDiagnostic(problem, location, method.Name, property.Name));
+                }
+            }
+        }
 
         return new MethodResolution(
             method.Name,
@@ -80,12 +92,22 @@ internal static class MethodResolver
             new EquatableArray<ParameterBinding>(valueParams));
     }
 
+    private static bool ReturnsEntity(ITypeSymbol returnType, INamedTypeSymbol entityType)
+    {
+        var type = (returnType is INamedTypeSymbol { IsGenericType: true } named) &&
+            (named.ConstructedFrom.ToDisplayString() is WellKnownTypeNames.TaskOfT or WellKnownTypeNames.TaskOfTResult or WellKnownTypeNames.ValueTaskOfT or WellKnownTypeNames.ValueTaskOfTResult or WellKnownTypeNames.AsyncEnumerableOfT)
+                ? named.TypeArguments[0]
+                : returnType;
+        return SymbolEqualityComparer.Default.Equals(ConverterScopeHelper.UnwrapNullable(ValueBindingResolver.GetElementType(type) ?? type), entityType);
+    }
+
     private static ParameterBinding[] ResolveValueParams(
         List<IParameterSymbol> parameters,
         List<EntityColumn> columns,
         ParameterPairing pairing,
         ValueBindingScope scope,
-        NamingConvention naming)
+        NamingConvention naming,
+        List<(IPropertySymbol Property, ValueBindingProblem Problem)> borrowedProblems)
     {
         var keys = columns.Where(static x => x.IsKey).ToList();
         var keyIndex = 0;
@@ -120,17 +142,31 @@ internal static class MethodResolver
             }
 
             var attributes = parameter.GetAttributes();
+            IPropertySymbol? borrowed = null;
             if ((column is { } paired) && !ValueBindingResolver.HasValueAttributes(attributes) && IsSameValueType(parameter.Type, paired.Symbol.Type))
             {
+                borrowed = paired.Symbol;
                 attributes = paired.Symbol.GetAttributes();
             }
 
+            var problems = new List<ValueBindingProblem>();
             bindings[i] = new ParameterBinding(
                 parameter.Name,
                 parameter.Type.ToDisplayString(SymbolDisplayFormat.FullyQualifiedFormat),
                 columnName,
-                ValueBindingResolver.Resolve(parameter.Type, attributes, scope, false, []),
+                ValueBindingResolver.Resolve(parameter.Type, attributes, scope, false, problems),
                 flags);
+
+            if ((borrowed is not null) && (problems.Count > 0) && (ConverterScopeHelper.CollectHandlerConverters(attributes).Count > 0))
+            {
+                foreach (var problem in problems)
+                {
+                    if (IsConverterProblem(problem.Kind))
+                    {
+                        borrowedProblems.Add((borrowed, problem));
+                    }
+                }
+            }
         }
         return bindings;
     }

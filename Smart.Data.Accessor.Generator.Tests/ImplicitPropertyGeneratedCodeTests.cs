@@ -157,7 +157,7 @@ public sealed class ImplicitPropertyGeneratedCodeTests
 
         Assert.Contains("AddInParameter(__cmd, \"@p0\", parameter.Name)", text, StringComparison.Ordinal);
         Assert.Contains("AddInParameter(__cmd, \"@p1\", Code)", text, StringComparison.Ordinal);
-        Assert.Empty(GeneratorTestHelper.GetProblemIds(source, sql));
+        Assert.Equal(["SDA0514"], GeneratorTestHelper.GetProblemIds(source, sql));
     }
 
     [Fact]
@@ -188,7 +188,36 @@ public sealed class ImplicitPropertyGeneratedCodeTests
 
         Assert.Contains("AddInParameter(__cmd, \"@p0\", parameter.Name)", text, StringComparison.Ordinal);
         Assert.Contains("AddInParameter(__cmd, \"@p1\", Clock.GetUtcNow())", text, StringComparison.Ordinal);
-        Assert.Empty(GeneratorTestHelper.GetProblemIds(source, sql));
+        Assert.Equal(["SDA0514"], GeneratorTestHelper.GetProblemIds(source, sql));
+    }
+
+    [Fact]
+    public void ParameterDifferingInCaseDoesNotHideProperty()
+    {
+        const string source = """
+            using Smart.Data.Accessor.Attributes;
+
+            internal sealed class Param
+            {
+                public int Id { get; set; }
+
+                public int Version { get; set; }
+            }
+
+            [DataAccessor]
+            internal sealed partial class Accessor
+            {
+                [Execute]
+                public partial int Update(Param entity, int version);
+            }
+            """;
+        var sql = ("Accessor.Update", "update T set Touched = /*@ version */0 where Id = /*@ Id */0 and Version = /*@ Version */0");
+
+        var text = GeneratorTestHelper.Run(source, sql).AllGeneratedText;
+
+        Assert.Contains("AddInParameter(__cmd, \"@p0\", version)", text, StringComparison.Ordinal);
+        Assert.Contains("AddInParameter(__cmd, \"@p2\", entity.Version)", text, StringComparison.Ordinal);
+        Assert.Equal(["SDA0513"], GeneratorTestHelper.GetProblemIds(source, sql));
     }
 
     [Fact]

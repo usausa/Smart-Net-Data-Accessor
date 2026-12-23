@@ -39,4 +39,6 @@ internal sealed record ParameterModel(
     EquatableArray<string> ImplicitNames = default,
     EquatableArray<string> ImplicitPathNames = default,
     EquatableArray<string> ImplicitStaticMembers = default,
+    EquatableArray<string> ImplicitHiddenNames = default,
+    EquatableArray<string> ImplicitCaseNames = default,
     EquatableArray<MemberBinding> MemberBindings = default);
