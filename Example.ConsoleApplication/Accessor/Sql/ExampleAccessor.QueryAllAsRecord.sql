@@ -1,2 +1,9 @@
-SELECT Id, Name, Type, Kind FROM Data
-ORDER BY Id
+SELECT
+    Id,
+    Name,
+    Type,
+    Kind
+FROM
+    Data
+ORDER BY
+    Id

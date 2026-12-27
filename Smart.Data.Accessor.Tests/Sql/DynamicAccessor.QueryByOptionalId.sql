@@ -1,4 +1,11 @@
-SELECT Id, Name, Type, Kind FROM Data
+SELECT
+    Id,
+    Name,
+    Type,
+    Kind
+FROM
+    Data
 /*% if (id != null) { */
-WHERE Id >= /*@ id */0
+WHERE
+    Id >= /*@ id */0
 /*% } */

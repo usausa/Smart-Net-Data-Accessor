@@ -20,5 +20,7 @@ SELECT
     manager_user_id,
     organization_cd1,
     registration_date
-FROM Wide
-ORDER BY id
+FROM
+    Wide
+ORDER BY
+    id

@@ -1,4 +1,11 @@
-SELECT Id, Name, Type, Kind FROM Data
+SELECT
+    Id,
+    Name,
+    Type,
+    Kind
+FROM
+    Data
 /*% if (IsNotEmpty(name)) { */
-WHERE Name = /*@ name */'a'
+WHERE
+    Name = /*@ name */'a'
 /*% } */

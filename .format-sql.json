@@ -1,0 +1,23 @@
+{
+  "$schema": "https://raw.githubusercontent.com/usausa/vsext-format-sql/main/schemas/format-sql.schema.json",
+
+  // Common
+  "indentSize": 4,
+  "maxLineLength": 120,
+
+  // Clauses
+  "breakClauseBodies": "always",
+  "breakInsertTables": "always",
+
+  // Joins
+  "breakJoinConditions": "always",
+  "joinOnPosition": "trailing",
+
+  // Subqueries, parentheses and CASE
+  "breakSubqueries": "preserve",
+  "breakParentheses": "preserve",
+  "breakCase": "multiline",
+
+  // Tables
+  "alignColumnDefinitions": "always"
+}
