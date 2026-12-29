@@ -3,8 +3,7 @@
 
   // Common
   "indentSize": 4,
-  "maxLineLength": 120,
-  "maxInsertLineLength": 80,
+  "maxLineLength": 160,
 
   // Clauses
   "clauseBodyPosition": "nextLine",
@@ -14,19 +13,21 @@
   "breakJoinConditions": "always",
   "joinOnPosition": "trailing",
 
-  // INSERT
-  "breakInsertStatements": "ifLong",
-  "breakInsertLists": "always",
-  "breakInsertMultiRowColumns": "never",
-
-  // Subqueries, parentheses and CASE
+  // Subqueries, CASE and parentheses
   "breakSubqueries": "ifWritten",
+  "derivedTableClosePosition": "inner",
   "breakCase": "ifWritten",
   "breakParentheses": "ifWritten",
   "parenthesisContentPosition": "sameLine",
   "parenthesisClosePosition": "sameLine",
   "alignParenthesisContent": true,
-  "derivedTableClosePosition": "inner",
+
+  // INSERT
+  "maxInsertLineLength": 80,
+  "breakInsertStatements": "ifLong",
+  "breakInsertLists": "always",
+  "breakInsertMultiRowColumns": "never",
+  "insertMultiRowColumnsPosition": "nextLine",
 
   // Tables
   "alignColumnDefinitions": true
