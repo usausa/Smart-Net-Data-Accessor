@@ -15,7 +15,9 @@
   "joinOnPosition": "trailing",
 
   // INSERT
-  "breakInsertStatements": "ifVertical",
+  "breakInsertStatements": "ifLong",
+  "breakInsertLists": "always",
+  "breakInsertMultiRowColumns": "never",
 
   // Subqueries, parentheses and CASE
   "breakSubqueries": "ifWritten",

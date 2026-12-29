@@ -1,1 +1,7 @@
-INSERT INTO Logs (Id, CreatedAt) VALUES (/*@ entity.Id */0, /*@ entity.CreatedAt */0)
+INSERT INTO Logs (
+    Id,
+    CreatedAt
+) VALUES (
+    /*@ entity.Id */0,
+    /*@ entity.CreatedAt */0
+)
