@@ -65,10 +65,12 @@ internal sealed class MappingRequiredEntity
     internal required string Hidden { get; set; }
 }
 
-// record 主 ctor 外(非位置)の required メンバも同様に初期化子で default! が設定される。
+// record 主 ctor 外(非位置)のメンバも列から読む(required・init は初期化子、それ以外は代入)。
 internal sealed record MappingRequiredRecord(long Id)
 {
     public required string Name { get; init; }
+
+    public int Age { get; set; } = -1;
 }
 
 // 宣言既定値を持つ [property: Ignore] 引数は名前付き引数ごと省略され、宣言既定値が生きる。

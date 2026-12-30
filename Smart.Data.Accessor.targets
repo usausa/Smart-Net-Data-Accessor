@@ -6,8 +6,15 @@
 
   <ItemGroup>
     <AdditionalFiles Include="**\$(SmartDataAccessor_SqlFolder)\*.sql" Exclude="$(DefaultItemExcludes)" />
-    <CompilerVisibleProperty Include="SmartDataAccessor_SqlFolder" />
+    <CompilerVisibleProperty Include="_SmartDataAccessor_SqlFolder" />
     <CompilerVisibleProperty Include="SmartDataAccessor_SkipLocalsInit" />
   </ItemGroup>
+
+  <Target Name="ComputeSmartDataAccessorSqlFolder"
+          BeforeTargets="GenerateMSBuildEditorConfigFileShouldRun">
+    <PropertyGroup>
+      <_SmartDataAccessor_SqlFolder>$([MSBuild]::ConvertToBase64('$(SmartDataAccessor_SqlFolder)'))</_SmartDataAccessor_SqlFolder>
+    </PropertyGroup>
+  </Target>
 
 </Project>

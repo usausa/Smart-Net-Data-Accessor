@@ -2120,7 +2120,7 @@ public partial class DiagnosticTests
     [InlineData("internal sealed class Entity { [Key][TypeHandler(typeof(NotAConverter))] public long Id { get; private set; } public long Value { get; set; } }", "Get(long id)", "SDA1011")]
     [InlineData("internal sealed class Entity { [Key][TypeHandler(typeof(NotAConverter))] public long Id { get; init; } public long Value { get; set; } }", "Get(long id)", "SDA0304")]
     [InlineData("internal sealed record Entity([property: Key][property: TypeHandler(typeof(NotAConverter))] long Id);", "Get(long id)", "SDA0304,SDA0312")]
-    [InlineData("internal sealed record Entity([property: Key] long Id) { [TypeHandler(typeof(NotAConverter))] public long Value { get; set; } }", "Get(long id, long value)", "SDA0312,SDA1011")]
+    [InlineData("internal sealed record Entity([property: Key] long Id) { [TypeHandler(typeof(NotAConverter))] public long Value { get; set; } }", "Get(long id, long value)", "SDA0304,SDA0312")]
     public void BuilderSelectSingleReportsBorrowedConverterOnce(string entity, string method, string ids)
     {
         var source = $$"""

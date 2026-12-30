@@ -698,11 +698,15 @@ internal static class AccessorModelBuilder
                 var implicitHiddenNames = default(EquatableArray<string>);
                 var implicitCaseNames = default(EquatableArray<string>);
                 var memberBindings = default(EquatableArray<MemberBinding>);
+                var singleValueNames = default(EquatableArray<string>);
                 if (isTwoWaySql && (x.RefKind != RefKind.Out) && IsPocoParameter(x.Type))
                 {
                     accessorNames ??= CollectAccessorNames(compilation, classSymbol, injectNames);
                     (implicitNames, implicitPathNames, implicitStaticMembers, implicitHiddenNames, implicitCaseNames) = CollectImplicitNames(compilation, classSymbol, member, (INamedTypeSymbol)x.Type, injectNames, accessorNames);
                     memberBindings = BuildMemberBindings(compilation, bindingScope, (INamedTypeSymbol)x.Type);
+                    singleValueNames = new EquatableArray<string>(((INamedTypeSymbol)x.Type).GetInstanceProperties()
+                        .Where(static p => !IsCollection(p.Type))
+                        .Select(static p => p.Name));
                 }
 
                 return new ParameterModel(
@@ -723,7 +727,9 @@ internal static class AccessorModelBuilder
                     implicitStaticMembers,
                     implicitHiddenNames,
                     implicitCaseNames,
-                    memberBindings);
+                    memberBindings,
+                    IsCollection(x.Type),
+                    singleValueNames);
             }).ToList();
 
             // 接続の供給元と実行時設定を決め、戻り値の形と結果マッピングを検証する。
@@ -784,6 +790,15 @@ internal static class AccessorModelBuilder
                         member.Name,
                         member.ReturnType.ToDisplayString()));
                 }
+            }
+
+            // SDA0301: ExecuteScalar returns a single value.
+            // SDA0301: ExecuteScalar は 1 つの値を返す。
+            if ((methodType == MethodType.ExecuteScalar) &&
+                (shape is ReturnShape.List or ReturnShape.TaskList or ReturnShape.IteratorEnumerable or ReturnShape.AsyncEnumerable))
+            {
+                diagnostics.Add(new DiagnosticInfo(Diagnostics.UnsupportedReturn, member.Locations.FirstOrDefault(), member.Name, member.ReturnType.ToDisplayString()));
+                continue;
             }
 
             // SDA0302: Execute has a restricted set of return types.
@@ -855,6 +870,17 @@ internal static class AccessorModelBuilder
                         member.Locations.FirstOrDefault(),
                         member.Name,
                         mapTarget.Name));
+                    continue;
+                }
+                // SDA0315: Rows are created with the record primary constructor or a constructor callable without arguments.
+                // SDA0315: 行は、レコードの主コンストラクターか、引数なしで呼べるコンストラクターで作る。
+                if (!IsCreatable(compilation, classSymbol, mapTarget, ctorPath))
+                {
+                    diagnostics.Add(new DiagnosticInfo(
+                        Diagnostics.QueryElementNotCreatable,
+                        member.Locations.FirstOrDefault(),
+                        member.Name,
+                        mapTarget.ToDisplayString()));
                     continue;
                 }
                 if (ctorPath)
@@ -1145,7 +1171,7 @@ internal static class AccessorModelBuilder
 
                 // SDA0008: Inject names cannot conflict with existing or generated members.
                 // SDA0008: Inject 名は既存または生成されるメンバーと重複できない。
-                if (HasUserDeclaredFieldOrProperty(classSymbol, injectName) || (injectName is "__dbProvider" or "__providerSelector"))
+                if ((injectName == classSymbol.Name) || !classSymbol.GetMembers(injectName).IsEmpty || (injectName is "__dbProvider" or "__providerSelector"))
                 {
                     diagnostics.Add(new DiagnosticInfo(
                         Diagnostics.InjectNameConflictsWithMember,
@@ -1345,7 +1371,7 @@ internal static class AccessorModelBuilder
         var caseNames = new List<string>();
         foreach (var property in type.GetInstanceProperties())
         {
-            if ((property.GetMethod is not { } getter) ||
+            if ((property.GetOwnOrInheritedGetMethod() is not { } getter) ||
                 !compilation.IsSymbolAccessibleWithin(getter, classSymbol) ||
                 names.Contains(property.Name) ||
                 hiddenNames.Contains(property.Name))
@@ -1566,21 +1592,13 @@ internal static class AccessorModelBuilder
         _ => false
     };
 
-    private static bool HasUserDeclaredFieldOrProperty(INamedTypeSymbol classSymbol, string name)
-    {
-        foreach (var member in classSymbol.GetMembers(name))
-        {
-            if (member.IsImplicitlyDeclared)
-            {
-                continue;
-            }
-            if (member is IFieldSymbol or IPropertySymbol)
-            {
-                return true;
-            }
-        }
-        return false;
-    }
+    private static bool IsCreatable(Compilation compilation, INamedTypeSymbol classSymbol, INamedTypeSymbol type, bool useRecordPrimaryCtor) =>
+        (type.TypeKind is TypeKind.Class or TypeKind.Struct) &&
+        !type.IsAbstract &&
+        (useRecordPrimaryCtor ||
+         type.InstanceConstructors.Any(x =>
+             x.Parameters.All(static p => p.IsOptional || p.IsParams) &&
+             compilation.IsSymbolAccessibleWithin(x, classSymbol)));
 
     private static bool IsLikelyResolvableInjectType(INamedTypeSymbol type)
     {
@@ -1801,7 +1819,7 @@ internal static class AccessorModelBuilder
             var arg = named.TypeArguments[0];
             elementName = arg.ToDisplayString(SymbolDisplayFormat.FullyQualifiedFormat);
             elementSymbol = arg as INamedTypeSymbol;
-            return elementSymbol is not null;
+            return true;
         }
         return false;
     }
@@ -1818,9 +1836,9 @@ internal static class AccessorModelBuilder
         // 束縛(TDb 読み取りメソッド ＋ converter FQN)を組む。無い／無効なときは null を返す。
         // Resolve + validate the [TypeHandler<>] for a property across the member -> method -> class -> profile scope chain
         // and, on success, build the reader-side binding (TDb read method + converter FQN). Returns null when absent/invalid.
-        ConverterReadBinding? ResolveConverterBinding(ISymbol member, ITypeSymbol type)
+        ConverterReadBinding? ResolveConverterBinding(IPropertySymbol property, ITypeSymbol type)
         {
-            var converter = ValueBindingDiagnostics.ResolveConverter(diagnostics, method, member.Name, member.GetAttributes(), type, classSymbol, profileSymbol);
+            var converter = ValueBindingDiagnostics.ResolveConverter(diagnostics, method, property.Name, property.GetColumnAttributes(), type, classSymbol, profileSymbol);
             if (converter is null)
             {
                 return null;
@@ -1854,9 +1872,10 @@ internal static class AccessorModelBuilder
         // cache and column reads are built from the primary ctor parameter list (in declaration order); `[property: Name(...)]`
         // and `[property: Ignore]` flow through the synthesized property's attribute list.
         var properties = entity.GetInstanceProperties();
-        if (entity.IsRecord && entity.TryGetRecordPrimaryConstructor(out var primaryCtor))
+        var infos = new List<ColumnInfo>();
+        var useRecordPrimaryCtor = entity.TryGetRecordPrimaryConstructor(out var primaryCtor);
+        if (useRecordPrimaryCtor)
         {
-            var constructorInfos = new List<ColumnInfo>();
             foreach (var param in primaryCtor.Parameters)
             {
                 var parameterTypeName = param.Type.ToDisplayString(SymbolDisplayFormat.FullyQualifiedFormat);
@@ -1870,10 +1889,10 @@ internal static class AccessorModelBuilder
                     // requires the argument: keep an Ignored entry so the row mapper passes default! (omitting it
                     // would break the generated code with CS7036). A parameter with a declared default value sets
                     // HasDefaultValue so the argument is omitted entirely and the declared default applies.
-                    constructorInfos.Add(new ColumnInfo(CSharpIdentifier.Escape(param.Name), param.Name, parameterTypeName, null, null, Ignored: true, HasDefaultValue: param.HasExplicitDefaultValue));
+                    infos.Add(new ColumnInfo(CSharpIdentifier.Escape(param.Name), param.Name, parameterTypeName, null, null, IsConstructorParameter: true, Ignored: true, HasDefaultValue: param.HasExplicitDefaultValue));
                     continue;
                 }
-                var propertyAttributes = property.GetAttributes();
+                var propertyAttributes = property.GetColumnAttributes();
                 var (column, _, _, _, isIgnored) = ColumnAttributeHelper.Read(property, naming);
                 if (isIgnored)
                 {
@@ -1881,7 +1900,7 @@ internal static class AccessorModelBuilder
                     // 宣言既定値があれば引数省略）。
                     // A positional parameter with [property: Ignore] is likewise kept as an Ignored entry (default!
                     // is passed; with a declared default value the argument is omitted).
-                    constructorInfos.Add(new ColumnInfo(CSharpIdentifier.Escape(param.Name), column, parameterTypeName, null, null, Ignored: true, HasDefaultValue: param.HasExplicitDefaultValue));
+                    infos.Add(new ColumnInfo(CSharpIdentifier.Escape(param.Name), column, parameterTypeName, null, null, IsConstructorParameter: true, Ignored: true, HasDefaultValue: param.HasExplicitDefaultValue));
                     continue;
                 }
                 var typeName = parameterTypeName;
@@ -1890,27 +1909,19 @@ internal static class AccessorModelBuilder
                     || param.GetAttributes().Any(x => x.AttributeClass?.ToDisplayString() == NotNullColumnAttributeName);
                 var converter = ResolveConverterBinding(property, param.Type);
                 CheckNonNullableDbNull(param.Type, param.Name, skipNullCheck, converter);
-                constructorInfos.Add(new ColumnInfo(CSharpIdentifier.Escape(param.Name), column, typeName, typedReader, enumCast, skipNullCheck, converter, enumUnderlyingCast));
+                infos.Add(new ColumnInfo(CSharpIdentifier.Escape(param.Name), column, typeName, typedReader, enumCast, skipNullCheck, converter, enumUnderlyingCast, IsConstructorParameter: true));
             }
-            // 主 ctor 外（非位置）の required メンバはマップ対象外だが、初期化子で設定しないと生成コードが
-            // CS9035 で壊れるため、Ignored + RequiresInitOnlySet エントリとして保持し行マッパーが default! を設定する。
-            // A required member outside the primary ctor (non-positional) is not mapped, but the generated code
-            // breaks with CS9035 unless the initializer sets it: keep an Ignored + RequiresInitOnlySet entry so
-            // the row mapper assigns default!.
-            foreach (var property in properties)
-            {
-                if (!property.IsRequired || primaryCtor.Parameters.Any(x => x.Name == property.Name))
-                {
-                    continue;
-                }
-                constructorInfos.Add(BuildUnmappedRequiredColumn(property));
-            }
-            return (constructorInfos, true);
         }
 
-        var infos = new List<ColumnInfo>();
+        // 主 ctor の引数でないプロパティは、通常のクラスと同じく初期化子か構築後の代入で設定する。
+        // The properties that are not primary ctor parameters are set in the initializer or after the construction, as for a class.
         foreach (var property in properties)
         {
+            if (useRecordPrimaryCtor &&
+                (EntityPropertyHelper.HasParameter(primaryCtor, property.Name) || EntityPropertyHelper.IsBasePrimaryConstructorProperty(entity, property)))
+            {
+                continue;
+            }
             if (!EntityPropertyHelper.IsSettable(property, method.ContainingAssembly))
             {
                 // 非 public の required メンバはマップしないが、初期化子で default! を設定しないと生成コードが
@@ -1925,7 +1936,7 @@ internal static class AccessorModelBuilder
                 }
                 continue;
             }
-            var propertyAttributes = property.GetAttributes();
+            var propertyAttributes = property.GetColumnAttributes();
             var (column, _, _, _, isIgnored) = ColumnAttributeHelper.Read(property, naming);
             // [Ignore] は現在どこでも「除外」を意味する。ただし required メンバは設定しないと CS9035 になるため
             // default! の設定だけは行う。
@@ -1948,10 +1959,10 @@ internal static class AccessorModelBuilder
             // `new T { ... }` 側で設定する（欠落列は default(プロパティ型)。settable プロパティの「設定しない」とは異なる）。
             // An init-only / required property can only be set inside an object initializer, so the row mapper
             // assigns it in `new T { ... }` (an absent column receives a property-typed default, unlike plain settable properties).
-            var requiresInitOnlySet = (property.SetMethod is { IsInitOnly: true }) || property.IsRequired;
+            var requiresInitOnlySet = (property.GetOwnOrInheritedSetMethod() is { IsInitOnly: true }) || property.IsRequired;
             infos.Add(new ColumnInfo(CSharpIdentifier.Escape(name), column, typeName, typedReader, enumCast, skipNullCheck, converter, enumUnderlyingCast, requiresInitOnlySet));
         }
-        return (infos, false);
+        return (infos, useRecordPrimaryCtor);
     }
 
     private static Func<int, LocationInfo?>? CreateSqlOffsetLocationFactory(ExpressionSyntax? argumentExpression)
@@ -2150,14 +2161,14 @@ internal static class AccessorModelBuilder
         return true;
     }
 
-    // マップ対象外だが設定必須の required メンバ（[Ignore]・非 public・record 非位置）: 序数・読み取りを持たない
+    // マップ対象外だが設定必須の required メンバ（[Ignore]・非 public）: 序数・読み取りを持たない
     // Ignored + RequiresInitOnlySet エントリで、行マッパーが初期化子内で default! を設定する（CS9035 回避）。
-    // A required member excluded from mapping ([Ignore] / non-public / record non-positional): an Ignored +
+    // A required member excluded from mapping ([Ignore] / non-public): an Ignored +
     // RequiresInitOnlySet entry with no ordinal or read; the row mapper assigns default! inside the initializer
     // (avoiding CS9035).
     private static ColumnInfo BuildUnmappedRequiredColumn(IPropertySymbol property) =>
         new(
-            property.Name,
+            CSharpIdentifier.Escape(property.Name),
             property.Name,
             property.Type.ToDisplayString(SymbolDisplayFormat.FullyQualifiedFormat),
             null,
@@ -2255,7 +2266,7 @@ internal static class AccessorModelBuilder
             return false;   // Guid / DateTimeOffset / TimeSpan / Nullable<T> など BCL の値型
         }
         return namedTypeSymbol.GetInstanceProperties()
-            .Any(static x => (x.DeclaredAccessibility == Accessibility.Public) && (x.GetMethod is not null));
+            .Any(static x => (x.DeclaredAccessibility == Accessibility.Public) && (x.GetOwnOrInheritedGetMethod() is not null));
     }
 
     private static List<PocoBindProperty> BuildPocoProperties(
@@ -2270,18 +2281,19 @@ internal static class AccessorModelBuilder
         var list = new List<PocoBindProperty>();
         foreach (var property in pocoType.GetInstanceProperties())
         {
-            if ((property.DeclaredAccessibility != Accessibility.Public) || (property.GetMethod is null) || EntityPropertyHelper.IsObsoleteError(property))
+            if ((property.DeclaredAccessibility != Accessibility.Public) || (property.GetOwnOrInheritedGetMethod() is null) || EntityPropertyHelper.IsObsoleteError(property))
             {
                 continue;
             }
-            if (property.GetAttributes().Any(x => x.AttributeClass?.ToDisplayString() == IgnoreAttributeName))
+            var attributes = property.GetColumnAttributes();
+            if (attributes.Any(x => x.AttributeClass?.ToDisplayString() == IgnoreAttributeName))
             {
                 continue;
             }
 
             var direction = ParameterDirectionType.Input;
             string? paramName = null;
-            foreach (var attribute in property.GetAttributes())
+            foreach (var attribute in attributes)
             {
                 var attributeName = attribute.AttributeClass?.ToDisplayString();
                 if ((attributeName == NameAttributeName) && (attribute.ConstructorArguments.Length > 0) && (attribute.ConstructorArguments[0].Value is string name) && !String.IsNullOrEmpty(name))
@@ -2306,7 +2318,7 @@ internal static class AccessorModelBuilder
             }
 
             var problems = new List<ValueBindingProblem>();
-            var binding = ValueBindingResolver.Resolve(property.Type, property.GetAttributes(), scope, direction != ParameterDirectionType.Input, problems);
+            var binding = ValueBindingResolver.Resolve(property.Type, attributes, scope, direction != ParameterDirectionType.Input, problems);
             ValueBindingDiagnostics.Report(diagnostics, problems, scope.Method, property.Name, property.Locations.FirstOrDefault());
 
             list.Add(new PocoBindProperty(
@@ -2325,13 +2337,13 @@ internal static class AccessorModelBuilder
         var list = new List<MemberBinding>();
         foreach (var property in type.GetInstanceProperties())
         {
-            if ((property.GetMethod is not { } getter) || !compilation.IsSymbolAccessibleWithin(getter, scope.Container))
+            if ((property.GetOwnOrInheritedGetMethod() is not { } getter) || !compilation.IsSymbolAccessibleWithin(getter, scope.Container))
             {
                 continue;
             }
 
             var problems = new List<ValueBindingProblem>();
-            var (binding, elementBinding) = ValueBindingResolver.ResolveWithElement(property.Type, property.GetAttributes(), scope, false, problems);
+            var (binding, elementBinding) = ValueBindingResolver.ResolveWithElement(property.Type, property.GetColumnAttributes(), scope, false, problems);
             if (binding.IsEmpty && (elementBinding?.IsEmpty ?? true) && (problems.Count == 0))
             {
                 continue;
@@ -2524,6 +2536,24 @@ internal static class AccessorModelBuilder
         var ambiguousNames = new HashSet<string>(StringComparer.Ordinal);
         nodes = BindImplicitProperties(nodes, parameters, known, implicitBindings, ambiguousNames, diagnostics, methodName, location);
         var paramMap = parameters.ToDictionary(x => x.Name, x => x, StringComparer.Ordinal);
+
+        // SDA0515: An IN parameter must be a collection; expressions and accessor members are left to the compiler.
+        // SDA0515: IN のパラメータはコレクションに限る。式とアクセサのメンバーはコンパイラーに任せる。
+        var singleValues = nodes
+            .OfType<ParameterNode>()
+            .Where(x => x.IsMultiple && IsSingleValue(paramMap, x.Name))
+            .Select(static x => x.Name)
+            .Distinct(StringComparer.Ordinal)
+            .ToList();
+        if (singleValues.Count > 0)
+        {
+            foreach (var name in singleValues)
+            {
+                diagnostics.Add(new DiagnosticInfo(Diagnostics.InParameterNotCollection, location, methodName, name));
+            }
+            return (string.Empty, null, null, Array.Empty<OutputBinding>(), Array.Empty<UsingDirective>());
+        }
+
         var result = NodeEmitter.Emit(
             nodes,
             known,
@@ -2793,20 +2823,32 @@ internal static class AccessorModelBuilder
         return null;
     }
 
-    private static MemberBinding? FindMemberBinding(Dictionary<string, ParameterModel> paramMap, string name)
+    private static MemberBinding? FindMemberBinding(Dictionary<string, ParameterModel> paramMap, string name) =>
+        TryReadMember(paramMap, name, out var parameterModel, out var memberName)
+            ? parameterModel.MemberBindings.FirstOrDefault(x => x.Name == memberName)
+            : null;
+
+    private static bool TryReadMember(Dictionary<string, ParameterModel> paramMap, string name, out ParameterModel parameterModel, out string memberName)
     {
+        memberName = string.Empty;
+        parameterModel = null!;
         var dot = name.IndexOf('.');
-        if ((dot < 0) || !paramMap.TryGetValue(TrimVerbatim(name[..dot]), out var parameterModel))
+        if ((dot < 0) || !paramMap.TryGetValue(TrimVerbatim(name[..dot]), out parameterModel))
         {
-            return null;
+            return false;
         }
 
         var member = name[(dot + 1)..];
-        var memberName = ReadIdentifier(member);
-        if ((memberName.Length == 0) || ((CountVerbatim(member, 0) + memberName.Length) != member.Length))
-        {
-            return null;
-        }
-        return parameterModel.MemberBindings.FirstOrDefault(x => x.Name == memberName);
+        memberName = ReadIdentifier(member);
+        return (memberName.Length > 0) && ((CountVerbatim(member, 0) + memberName.Length) == member.Length);
     }
+
+    private static bool IsSingleValue(Dictionary<string, ParameterModel> paramMap, string name) =>
+        paramMap.TryGetValue(TrimVerbatim(name), out var parameterModel)
+            ? !parameterModel.IsCollection
+            : TryReadMember(paramMap, name, out parameterModel, out var memberName) && parameterModel.SingleValueNames.Contains(memberName);
+
+    private static bool IsCollection(ITypeSymbol type) =>
+        (type.TypeKind is TypeKind.Dynamic or TypeKind.TypeParameter or TypeKind.Error) ||
+        ((type.SpecialType != SpecialType.System_String) && (type.GetCollectionElementType() is not null));
 }

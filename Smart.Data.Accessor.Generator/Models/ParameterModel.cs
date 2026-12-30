@@ -42,4 +42,7 @@ internal sealed record ParameterModel(
     EquatableArray<string> ImplicitStaticMembers = default,
     EquatableArray<string> ImplicitHiddenNames = default,
     EquatableArray<string> ImplicitCaseNames = default,
-    EquatableArray<MemberBinding> MemberBindings = default);
+    EquatableArray<MemberBinding> MemberBindings = default,
+    // SDA0515: whether an IN clause can take the parameter, and the properties of its type it cannot take.
+    bool IsCollection = false,
+    EquatableArray<string> SingleValueNames = default);

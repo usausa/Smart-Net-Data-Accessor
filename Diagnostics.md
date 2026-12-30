@@ -11,7 +11,7 @@
 | SDA0005 | ❌ Error | `[Naming]` specifies an undefined `NamingConvention` value and is treated as `None` | Specify a defined `NamingConvention` value |
 | SDA0006 | ❌ Error | `[DbType]`, `[Direction]`, `[ReaderBehavior]` or `[TypeMap]` specifies a value the enum does not define (for flags, not a combination of defined values), and the setting is not used | Specify a defined enum value |
 | SDA0007 | ❌ Error | `[Inject]` `Name` is declared more than once in the class | Give each `[Inject]` a unique `Name` |
-| SDA0008 | ❌ Error | `[Inject]` `Name` conflicts with an existing field, property, or method parameter | Rename the `[Inject]` declaration |
+| SDA0008 | ❌ Error | `[Inject]` `Name` conflicts with a member of the class or the class name | Rename the `[Inject]` declaration |
 | SDA0009 | ❌ Error | `[ExecuteConfig]` target type does not have `[AccessorProfile]` | Add `[AccessorProfile]` to the target type |
 | SDA0010 | ❌ Error | `[AccessorProfile]` class also has `[ExecuteConfig]`, creating a circular reference | Remove `[ExecuteConfig]` from the profile class |
 | SDA0011 | ❌ Error | Class name differs only in case from another class, so the generated file names collide; only the first class (in ordinal order) is generated | Rename one of the classes |
@@ -20,6 +20,7 @@
 | SDA0014 | ⚠️ Warning | `[Provider]` has an empty name, so `IDbProviderSelector.GetProvider` receives an empty string | Give `[Provider]` a name, or remove the attribute |
 | SDA0015 | ℹ️ Info | `[Provider]` is set but the accessor has no Pattern B method, so the name is never used | Remove `[Provider]`, or add a Pattern B method |
 | SDA0016 | ℹ️ Info | `[Inject]` `Name` is referenced neither in SQL nor in user code | Remove the unused `[Inject]` declaration |
+| SDA0017 | ⚠️ Warning | More than one `[DataAccessor]` class implements the same interface first, so `DataAccessorRegistry` keeps only the last one (not reported when the assembly has a `[DataAccessorRegistration]` method) | Give each class its own interface, or register them with `[DataAccessorRegistration]` |
 
 ## Method structure
 
@@ -55,7 +56,7 @@
 
 | ID | Severity | Description | How to fix |
 |---|---|---|---|
-| SDA0301 | ❌ Error | Return type is not supported | Use a supported return type |
+| SDA0301 | ❌ Error | Return type is not supported (for `[ExecuteScalar]`, also a collection) | Use a supported return type |
 | SDA0302 | ❌ Error | `[Execute]` return type is not `int` / `void` / `Task<int>` / `Task` / `ValueTask<int>` / `ValueTask` | Change the return type to one of the supported shapes |
 | SDA0303 | ❌ Error | `[ExecuteReader]` return type is not `IDataReader` / `DbDataReader` or their async wrappers | Change the return type to a data reader shape |
 | SDA0304 | ❌ Error | Converter type does not implement `IValueConverter<TDb, TClr>` | Implement `IValueConverter<TDb, TClr>` |
@@ -69,6 +70,7 @@
 | SDA0312 | ℹ️ Info | Entity record is mapped via its primary constructor (positional binding) | No action needed; informational |
 | SDA0313 | ❌ Error | `[QueryFirstOrDefault]` returns a collection (`List<T>`, `IEnumerable<T>`, `IAsyncEnumerable<T>`, ...) | Return a single `T?`, or use `[Query]` |
 | SDA0314 | ⚠️ Warning | `[QueryFirstOrDefault]` returns a non-nullable reference type, but returns `null` when no row matches | Make the return type nullable |
+| SDA0315 | ❌ Error | Query element type cannot be created (an interface, an abstract type, or a class with no accessible constructor callable without arguments, other than a positional record) | Add a constructor without parameters, or use a positional record |
 
 ## SQL file resolution
 
@@ -99,6 +101,7 @@
 | SDA0512 | ❌ Error | SQL parameter matches both a property of a method parameter and a name imported by `!using` / `!helper`, and the method only gets a throwing implementation | Write the parameter name, as in `/*@ filter.Code */` |
 | SDA0513 | ⚠️ Warning | SQL parameter binds a property of a method parameter, and differs only in case from a method parameter, a member of the class or an `[Inject]` name | Write the parameter name, as in `/*@ entity.Version */`, or correct the case |
 | SDA0514 | ⚠️ Warning | SQL parameter binds a member of the class or an `[Inject]` name, and a method parameter also has a property of that name | Write the parameter name, as in `/*@ entity.Code */`; to keep the member, write `this.` or the type name, or rename it |
+| SDA0515 | ❌ Error | SQL IN parameter (`/*@ ids */(...)`) is not an `IEnumerable<T>`, or is a `string` | Pass a collection of the values |
 
 ## DI registration
 

@@ -1107,119 +1107,87 @@ internal static class AccessorSourceBuilder
         builder.Indent().Append("private static ").Append(template.ElementTypeFullName!).Append(' ').Append(mapperName)
             .Append("(global::System.Data.Common.DbDataReader reader, in ").Append(ordinalsName).Append(" o)").NewLine();
         builder.BeginScope();
-        // Record construction preserves declared defaults for ignored constructor parameters.
-        // レコードの構築では、無視されたコンストラクタ引数の宣言時既定値を維持する。
-        if (template.UseRecordPrimaryConstructor)
+        var useConstructor = template.UseRecordPrimaryConstructor;
+        var hasInitializer = columns.Any(static x => x.RequiresInitOnlySet);
+        var assigned = columns.Where(static x => !x.IsConstructorParameter && !x.RequiresInitOnlySet).ToList();
+        var returnsDirectly = useConstructor && (assigned.Count == 0);
+        builder.Indent().Append(returnsDirectly ? "return new " : "var entity = new ").Append(template.ElementTypeFullName!);
+        if (useConstructor)
         {
-            builder.Indent().Append("return new ").Append(template.ElementTypeFullName!).Append('(');
-            var first = true;
-            var hasExtraRequired = false;
+            EmitConstructorArguments(builder, columns);
+        }
+        else if (!hasInitializer)
+        {
+            builder.Append("()");
+        }
+        if (hasInitializer)
+        {
+            builder.NewLine();
+            builder.Indent().Append("{").NewLine();
+            builder.IndentLevel++;
             foreach (var column in columns)
             {
-                // 主 ctor 外（非位置）の required メンバは ctor 引数ではなく後段の初期化子で default! を設定する。
-                // A required member outside the primary ctor (non-positional) is set in the trailing initializer, not as a ctor argument.
-                if (column.RequiresInitOnlySet)
-                {
-                    hasExtraRequired = true;
-                    continue;
-                }
-                // 宣言既定値を持つ [Ignore]/プロパティ無し引数は名前付き引数ごと省略し、宣言既定値を生かす。
-                // An [Ignore] / property-less parameter with a declared default value omits the named argument so the declared default applies.
-                if (column.Ignored && column.HasDefaultValue)
+                if (!column.RequiresInitOnlySet)
                 {
                     continue;
                 }
-                if (!first)
-                {
-                    builder.Append(", ");
-                }
-                first = false;
-                builder.Append(column.PropertyName).Append(": ");
+                // マップ対象外の required（[Ignore]・非 public）は列読み取り無しで default! を設定する（CS9035 回避）。
+                // An unmapped required member ([Ignore] / non-public) receives default! with no column read (avoiding CS9035).
                 if (column.Ignored)
                 {
-                    builder.Append("default!");
-                }
-                else
-                {
-                    // Assign present columns while preserving initializers for missing settable properties.
-                    // 存在する列だけを設定し、欠落列に対応する通常プロパティの初期値を維持する。
-                    builder.Append("o.").Append(column.PropertyName).Append(" < 0 ? default(").Append(column.TypeFullName).Append(")! : (")
-                        .Append(BuildColumnReadExpression(column, "reader", "o")).Append(')');
-                }
-            }
-            builder.Append(')');
-            if (hasExtraRequired)
-            {
-                builder.Append(" { ");
-                var firstExtra = true;
-                foreach (var column in columns)
-                {
-                    if (!column.RequiresInitOnlySet)
-                    {
-                        continue;
-                    }
-                    if (!firstExtra)
-                    {
-                        builder.Append(", ");
-                    }
-                    firstExtra = false;
-                    builder.Append(column.PropertyName).Append(" = default!");
-                }
-                builder.Append(" }");
-            }
-            builder.Append(';').NewLine();
-        }
-        else
-        {
-            var hasInitOnly = false;
-            foreach (var column in columns)
-            {
-                if (column.RequiresInitOnlySet)
-                {
-                    hasInitOnly = true;
-                    break;
-                }
-            }
-            if (hasInitOnly)
-            {
-                builder.Indent().Append("var entity = new ").Append(template.ElementTypeFullName!).NewLine();
-                builder.Indent().Append("{").NewLine();
-                builder.IndentLevel++;
-                foreach (var column in columns)
-                {
-                    if (!column.RequiresInitOnlySet)
-                    {
-                        continue;
-                    }
-                    // マップ対象外の required（[Ignore]・非 public）は列読み取り無しで default! を設定する（CS9035 回避）。
-                    // An unmapped required member ([Ignore] / non-public) receives default! with no column read (avoiding CS9035).
-                    if (column.Ignored)
-                    {
-                        builder.Indent().Append(column.PropertyName).Append(" = default!,").NewLine();
-                        continue;
-                    }
-                    builder.Indent().Append(column.PropertyName).Append(" = o.").Append(column.PropertyName)
-                        .Append(" < 0 ? default(").Append(column.TypeFullName).Append(")! : (").Append(BuildColumnReadExpression(column, "reader", "o")).Append("),").NewLine();
-                }
-                builder.IndentLevel--;
-                builder.Indent().Append("};").NewLine();
-            }
-            else
-            {
-                builder.Indent().Append("var entity = new ").Append(template.ElementTypeFullName!).Append("();").NewLine();
-            }
-            foreach (var column in columns)
-            {
-                if (column.RequiresInitOnlySet)
-                {
+                    builder.Indent().Append(column.PropertyName).Append(" = default!,").NewLine();
                     continue;
                 }
+                builder.Indent().Append(column.PropertyName).Append(" = o.").Append(column.PropertyName)
+                    .Append(" < 0 ? default(").Append(column.TypeFullName).Append(")! : (").Append(BuildColumnReadExpression(column, "reader", "o")).Append("),").NewLine();
+            }
+            builder.IndentLevel--;
+            builder.Indent().Append("}");
+        }
+        builder.Append(';').NewLine();
+        if (!returnsDirectly)
+        {
+            // 存在する列だけを設定し、欠落列に対応する通常プロパティの初期値を維持する。
+            // Assign present columns while preserving initializers for missing settable properties.
+            foreach (var column in assigned)
+            {
                 builder.Indent().Append("if (o.").Append(column.PropertyName).Append(" >= 0) entity.").Append(column.PropertyName)
                     .Append(" = ").Append(BuildColumnReadExpression(column, "reader", "o")).Append(';').NewLine();
             }
             builder.Indent().Append("return entity;").NewLine();
         }
         builder.EndScope();
+    }
+
+    private static void EmitConstructorArguments(SourceBuilder builder, IEnumerable<ColumnInfo> columns)
+    {
+        builder.Append('(');
+        var first = true;
+        foreach (var column in columns)
+        {
+            // 宣言既定値を持つ [Ignore]/プロパティ無し引数は名前付き引数ごと省略し、宣言既定値を生かす。
+            // An [Ignore] / property-less parameter with a declared default value omits the named argument so the declared default applies.
+            if (!column.IsConstructorParameter || (column.Ignored && column.HasDefaultValue))
+            {
+                continue;
+            }
+            if (!first)
+            {
+                builder.Append(", ");
+            }
+            first = false;
+            builder.Append(column.PropertyName).Append(": ");
+            if (column.Ignored)
+            {
+                builder.Append("default!");
+            }
+            else
+            {
+                builder.Append("o.").Append(column.PropertyName).Append(" < 0 ? default(").Append(column.TypeFullName).Append(")! : (")
+                    .Append(BuildColumnReadExpression(column, "reader", "o")).Append(')');
+            }
+        }
+        builder.Append(')');
     }
 
     // 列数に応じて直接比較とハッシュ照合を切り替える。閾値は列順を前提としないマイクロベンチに基づく。

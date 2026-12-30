@@ -235,9 +235,27 @@ public sealed class ColumnMappingTests
     }
 
     [Fact]
-    public void RecordNonPositionalRequiredMemberReceivesDefault()
+    public void RecordNonPositionalMembersAreRead()
     {
-        // record 主 ctor 外(非位置)の required メンバは ctor 呼び出し後の初期化子で default! が設定される。
+        // record 主 ctor 外(非位置)のメンバも列から読む。
+        using var con = new MockDbConnection();
+        con.SetupCommand(static cmd => cmd.SetupResult(new MockDataReader(
+            [new MockColumn(typeof(long), "Id"), new MockColumn(typeof(string), "Name"), new MockColumn(typeof(int), "Age")],
+            Rows([2L, "name", 30]))));
+
+        var accessor = new MappingAccessor();
+        var list = accessor.QueryRequiredRecords(con);
+
+        Assert.Single(list);
+        Assert.Equal(2L, list[0].Id);
+        Assert.Equal("name", list[0].Name);
+        Assert.Equal(30, list[0].Age);
+    }
+
+    [Fact]
+    public void RecordNonPositionalMembersWithoutColumnReceiveDefault()
+    {
+        // 列がないとき、required メンバは default!、通常のプロパティは宣言の初期値になる。
         using var con = new MockDbConnection();
         con.SetupCommand(static cmd => cmd.SetupResult(new MockDataReader(
             [new MockColumn(typeof(long), "Id")],
@@ -249,6 +267,7 @@ public sealed class ColumnMappingTests
         Assert.Single(list);
         Assert.Equal(2L, list[0].Id);
         Assert.Null(list[0].Name);
+        Assert.Equal(-1, list[0].Age);
     }
 
     [Fact]

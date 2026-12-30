@@ -68,6 +68,11 @@ internal static class GeneratorTestHelper
     internal static IReadOnlyList<string> GetProblemIdsWithoutImplementationOutput(string source, params (string Name, string Sql)[] sqlFiles) =>
         [.. CreateRunner(sqlFiles).WithDisabledOutputs(IncrementalGeneratorOutputKind.Implementation).GetProblems(source).Select(static x => x.Id)];
 
+    // テストのアセンブリの型を、参照アセンブリの型として見せて実行する。
+    // Runs with the types of the test assembly visible as those of a referenced assembly.
+    internal static GeneratorTestResult RunWithTestAssembly(string source, params (string Name, string Sql)[] sqlFiles) =>
+        CreateRunner(sqlFiles).WithReference(typeof(GeneratorTestHelper).Assembly).VerifyCompiles().Run(source);
+
     // For incremental-cache regression tests: a driver with step tracking enabled plus the
     // compilation. Only the core DataAccessorGenerator is wired (the unit under test).
     internal static (GeneratorDriver Driver, Compilation Compilation) CreateTrackingDriver(
@@ -104,6 +109,9 @@ internal static class GeneratorTestHelper
     // The generator diagnostics with one MSBuild property given.
     internal static IReadOnlyList<Diagnostic> GetDiagnosticsWithProperty(string property, string value, string source, params (string Name, string Sql)[] sqlFiles) =>
         CreateRunner(sqlFiles).WithGlobalOption($"build_property.{property}", value).GetDiagnostics(source);
+
+    internal static GeneratorTestResult RunWithProperty(string property, string value, string source, string path, string sql) =>
+        CreateRunner([]).WithAdditionalText(path, sql).WithGlobalOption($"build_property.{property}", value).VerifyCompiles().Run(source);
 
     internal static IncrementalRunResult RunIncrementalWithServiceCollection(
         string source, string addedSource, params (string Name, string Sql)[] sqlFiles) =>

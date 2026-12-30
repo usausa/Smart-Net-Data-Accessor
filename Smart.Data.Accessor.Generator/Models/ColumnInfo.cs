@@ -21,9 +21,12 @@ internal sealed record ColumnInfo(
     string? EnumUnderlyingCastFullName = null,
     // true when the member must be set inside the object initializer: an init-only / required
     // property (cannot be assigned outside `new T { ... }`), or — combined with Ignored — a
-    // required member excluded from mapping ([Ignore] / non-public / record non-positional),
+    // required member excluded from mapping ([Ignore] / non-public),
     // which still needs `= default!` in the initializer to avoid CS9035.
     bool RequiresInitOnlySet = false,
+    // record primary-constructor parameter: the row mapper passes the value as a named argument,
+    // and the other columns are set in the object initializer or after the construction.
+    bool IsConstructorParameter = false,
     // excluded from mapping (no ordinal field, no dictionary key) but structurally still required
     // by the construction: a record primary-constructor parameter with [property: Ignore] or
     // without a matching property (the ctor argument passes default!), or an unmapped required

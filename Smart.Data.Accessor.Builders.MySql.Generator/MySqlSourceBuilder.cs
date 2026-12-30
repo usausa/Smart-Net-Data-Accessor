@@ -62,7 +62,7 @@ internal static class MySqlSourceBuilder
             SqlEmit.EmitCommandText(builder, $"{verb} {Quote(table)} ({columnSql}) VALUES ({valueSql})");
             foreach (var column in insertColumns)
             {
-                SqlEmit.EmitColumnParameter(builder, model.BindMarker + column.PropertyName, $"{entityParamName}.{column.PropertyName}", column);
+                SqlEmit.EmitColumnParameter(builder, model.BindMarker + column.PropertyName, SqlEmit.MemberAccess(entityParamName, column.PropertyName), column);
             }
         }
         else

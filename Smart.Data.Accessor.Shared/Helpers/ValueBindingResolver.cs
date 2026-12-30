@@ -118,6 +118,14 @@ internal static class ValueBindingResolver
                     converter.ClrType.ToDisplayString(SymbolDisplayFormat.FullyQualifiedFormat)));
     }
 
+    public static bool HasDbTypeAttribute(ImmutableArray<AttributeData> attributes) =>
+        attributes.Any(static x => IsDbTypeAttribute(x));
+
+    public static bool IsDbTypeAttribute(AttributeData attribute) =>
+        (attribute.AttributeClass is { } attributeClass) &&
+        ((attributeClass.IsGenericType && (attributeClass.OriginalDefinition.ToDisplayString() == DbTypeGenericAttributeName)) ||
+         (attributeClass.ToDisplayString() is DbTypeAttributeName or AnsiStringAttributeName));
+
     public static bool HasValueAttributes(ImmutableArray<AttributeData> attributes)
     {
         foreach (var attribute in attributes)
@@ -127,8 +135,8 @@ internal static class ValueBindingResolver
                 continue;
             }
 
-            if ((attributeClass.IsGenericType && (attributeClass.OriginalDefinition.ToDisplayString() == DbTypeGenericAttributeName)) ||
-                (attributeClass.ToDisplayString() is DbTypeAttributeName or AnsiStringAttributeName or SqlSizeAttributeName) ||
+            if (IsDbTypeAttribute(attribute) ||
+                (attributeClass.ToDisplayString() == SqlSizeAttributeName) ||
                 ConverterScopeHelper.TryGetHandlerConverter(attribute, out _))
             {
                 return true;

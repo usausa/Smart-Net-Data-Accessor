@@ -21,7 +21,7 @@ guide use the Postgres implementation as the template. Reading the actual Postgr
 > carries rules this document does not yet restate, notably:
 >
 > - Splitting diagnostics (`RegisterSourceOutput`) from code emission
->   (`RegisterImplementationSourceOutput` over a `SelectMany`-unitised provider)
+>   (`RegisterSourceOutput` over a `SelectMany`-unitised provider)
 > - Marker attributes are hand-written in the runtime library, never emitted with
 >   `RegisterPostInitializationOutput`
 > - Model naming (`{Xxx}Model` for primary models; the `Model` suffix is forbidden on
@@ -102,9 +102,9 @@ User code
 </PropertyGroup>
 
 <ItemGroup>
-  <PackageReference Include="Microsoft.CodeAnalysis.Analyzers" Version="5.6.0" PrivateAssets="all" />
-  <PackageReference Include="Microsoft.CodeAnalysis.CSharp" Version="5.6.0" PrivateAssets="all" />
-  <PackageReference Include="SourceGenerateHelper" Version="1.16.0" GeneratePathProperty="true" PrivateAssets="all" />
+  <PackageReference Include="Microsoft.CodeAnalysis.Analyzers" Version="5.13.0" PrivateAssets="all" />
+  <PackageReference Include="Microsoft.CodeAnalysis.CSharp" Version="5.12.0" PrivateAssets="all" />
+  <PackageReference Include="SourceGenerateHelper" Version="2.2.0" PrivateAssets="all" />
 </ItemGroup>
 
 <ItemGroup>
@@ -124,8 +124,8 @@ Notes:
   repository copies that folder into its own tree (keeping the `Smart.Data.Accessor.Shared.*`
   namespaces is fine).
 - `SourceGenerateHelper` (SGH) is the equatable-model foundation (`EquatableArray<T>`,
-  `DiagnosticInfo`, `LocationInfo`, `SourceBuilder`, ...). `GeneratePathProperty=true` supports the
-  packaging step below and analyzer debugging.
+  `DiagnosticInfo`, `LocationInfo`, `SourceBuilder`, ...). It is compiled into
+  the generator as source, so there is no dll to ship.
 
 ### 2.2 Attribute package csproj (essentials)
 
@@ -136,17 +136,17 @@ Notes:
                     PrivateAssets="all" ReferenceOutputAssembly="false" OutputItemType="Analyzer" />
 </ItemGroup>
 
-<!-- Bundle the generator dll and the SGH dll into the NuGet as analyzers -->
+<!-- Bundle the generator dll into the NuGet as an analyzer -->
 <PropertyGroup>
-  <TargetsForTfmSpecificContentInPackage>$(TargetsForTfmSpecificContentInPackage);PackBuildOutputs</TargetsForTfmSpecificContentInPackage>
-  <NoWarn>$(NoWarn);NU5118;NU5129</NoWarn>
+  <BeforePack>$(BeforePack);PackGenerator</BeforePack>
 </PropertyGroup>
-<Target Name="PackBuildOutputs" DependsOnTargets="SatelliteDllsProjectOutputGroup;DebugSymbolsProjectOutputGroup">
+<Target Name="PackGenerator">
+  <MSBuild Projects="..\<Your>.Builders.Xxx.Generator\<Your>.Builders.Xxx.Generator.csproj"
+           Targets="GetTargetPath" RemoveProperties="TargetFramework;RuntimeIdentifier">
+    <Output TaskParameter="TargetOutputs" ItemName="GeneratorAssembly" />
+  </MSBuild>
   <ItemGroup>
-    <TfmSpecificPackageFile Include="..\<Your>.Builders.Xxx.Generator\bin\$(Configuration)\netstandard2.0\<Your>.Builders.Xxx.Generator.dll"
-                            Pack="true" PackagePath="analyzers/dotnet/cs" Visible="false" />
-    <TfmSpecificPackageFile Include="$(PKGSourceGenerateHelper)\lib\netstandard2.0\SourceGenerateHelper.dll"
-                            Pack="true" PackagePath="analyzers/dotnet/cs" Visible="false" />
+    <None Include="@(GeneratorAssembly)" Pack="true" PackagePath="analyzers/dotnet/cs" Visible="false" />
   </ItemGroup>
 </Target>
 ```
@@ -166,9 +166,7 @@ keep the cache alive:
    nothing but an **equatable record model** to `RegisterSourceOutput`. Symbols are per-Compilation
    instances; letting one in silently disables caching and regenerates everything on every keystroke.
 2. **Collections must be `EquatableArray<T>`** (SGH). `List<T>`/arrays compare by reference.
-   ⚠ `default(EquatableArray<T>)` throws NRE on enumeration and the whole generator dies silently
-   as CS8785. Always construct explicitly (`new EquatableArray<T>(items.ToArray())`) or keep the
-   field nullable.
+   `default(EquatableArray<T>)` behaves as an empty array.
 3. **Models are owned internally per generator — never shared across generators.** What may be
    shared is the *mechanics* (scanning, resolution, emit primitives) and member-info return values
    (`TypeMapInfo` / `ColumnAttributeInfo` etc.). Sharing models lets provider-specific concerns
@@ -213,7 +211,7 @@ public sealed class OraInsertAttribute : QueryBuilderAttribute   // ← deriving
   class name (`Pg*` / `Ora*` ...), following the bundled providers.
 - Provider-specific options are named properties (e.g. Postgres has `Returning`).
 
-### Step 2 — the generator wiring (one file, ~25 lines)
+### Step 2 — the generator wiring (one file, ~30 lines)
 
 ```csharp
 [Generator]
@@ -228,9 +226,13 @@ public sealed class OracleQueryBuilderGenerator : IIncrementalGenerator
                 static (context, cancellation) => OracleModelBuilder.Build(context, cancellation))
             .WithTrackingName(ClassScanner.TrackingName);
 
-        context.RegisterSourceOutput(provider, static (productionContext, model) =>
+        context.ReportDiagnostics(provider.SelectMany(static (model, _) => model.Diagnostics));
+        var models = provider
+            .Collect()
+            .SelectMany(static (models, _) => SourceOutput.SelectModels(models, static x => (x.Namespace, x.ClassName)));
+        context.RegisterSourceOutput(models, static (productionContext, model) =>
             SourceOutput.Emit(productionContext, model.Namespace, model.ClassName, model.Accessibility,
-                model.Methods, model.Diagnostics, OracleSourceBuilder.EmitMethod, ".Oracle"));
+                model.Methods, OracleSourceBuilder.EmitMethod, ".Oracle"));
     }
 }
 ```
@@ -240,6 +242,8 @@ public sealed class OracleQueryBuilderGenerator : IIncrementalGenerator
 - The last argument of `SourceOutput.Emit` is the **hint-name suffix** (`".Oracle"`). The core
   generator and other providers emit into the same class, so **without a unique suffix the hint
   names collide** and one output silently wins. Always pass a distinct value.
+- `SourceOutput.SelectModels` keeps one of the classes whose names differ only in case. Hint names
+  ignore case, so without it the generator stops with an exception (the core reports SDA0011).
 
 ### Step 3 — the ModelBuilder (transform)
 
@@ -278,7 +282,7 @@ internal static class OracleModelBuilder
 
 - **`ClassScanner`** covers partial validation, method enumeration and attribute matching;
   **`MethodResolver`** covers method-shape resolution (connection argument, value parameters,
-  return type) plus the shared diagnostics (SDA1001–1014). What you write yourself is only the
+  return type) plus the shared diagnostics (SDA1001–1015). What you write yourself is only the
   "attribute → per-kind model" conversion and **provider-specific validation**.
 - Kinds are not an enum but an **attribute-name → build-delegate table** (adding a kind is one
   table row).
@@ -328,7 +332,7 @@ internal static class OracleSourceBuilder
 
 ### Step 6 — diagnostics
 
-- Shared diagnostics (SDA1001–1014: non-partial container, duplicated builder attributes,
+- Shared diagnostics (SDA1001–1015: non-partial container, duplicated builder attributes,
   unresolvable entity, ...) live in `BuilderDiagnostics` (shared source) and are raised by
   `ClassScanner`/`MethodResolver` automatically.
 - **Provider-specific diagnostics use your own ID prefix** (e.g. `ORA0001`). The `SDA` band is
@@ -369,7 +373,7 @@ internal static class OracleSourceBuilder
 
 | Layer | Vehicle | What it can / cannot verify |
 | --- | --- | --- |
-| Harness | `GeneratorTestHelper`-style (`CSharpGeneratorDriver` running core + your generator together) | Generated-text shapes and diagnostic IDs. **Cannot detect CS errors in the generated code nor run against a DB** |
+| Harness | `GeneratorTestHelper`-style (`CSharpGeneratorDriver` running core + your generator together) | Generated-text shapes, diagnostic IDs and CS errors in the generated code (`VerifyCompiles`). **Cannot run against a DB** |
 | Functional | Mock connections (`Usa.Smart.Mock.Data`) | That the generated code actually compiles and runs; `cmd.CommandText` and parameter contents |
 | Real-DB smoke | A temporary project against the real provider | That the dialect SQL is accepted by the actual database (**mandatory** — nothing else catches this) |
 | AOT | A `PublishAot=true` smoke | AOT compatibility of the generated code (normally green as long as the emit is static calls only) |
@@ -393,8 +397,8 @@ internal static class OracleSourceBuilder
 | `MethodResolver` / `MethodResolution` / `ParameterPairing` | 〃 | Method-shape resolution (connection argument, value params and their pairing with columns, return type) and shared diagnostics |
 | `ColumnBinding` / `ParameterBinding` | 〃 | Entity-column (`[Name]`/`[Key]`/`[DatabaseManaged]`/`[Ignore]`) and value-parameter bindings, each holding the `ValueBindingInfo` from `ValueBindingResolver` |
 | `SqlEmit` | 〃 | Opening/closing `__QueryBuilder`, `CommandText`, parameter-binding emit (`QueryBuilderMethodSuffix` lives here) |
-| `SourceOutput` | 〃 | File header, partial-class shell, diagnostic reporting, hint name (with suffix) |
-| `BuilderDiagnostics` | 〃 | Shared diagnostics SDA1001–1014 |
+| `SourceOutput` | 〃 | File header, partial-class shell, hint name (with suffix) |
+| `BuilderDiagnostics` | 〃 | Shared diagnostics SDA1001–1015 |
 | `ValueBindingResolver` / `ValueBindingInfo` | `Shared/Helpers/` | One precedence for a value's `DbType` / size / enum cast / provider `DbType` / converter (`[DbType]`, `[DbType<TEnum>]`, `[AnsiString]`, `[SqlSize]`, `[TypeHandler<>]`, `[TypeMap]`), shared by the core generator and the builders |
 | `CodeExpressionHelper` | 〃 | C# string literalisation (`StringLiteral`), parameter-binding and converter-call expressions |
 | `ColumnAttributeHelper` / `MappingAttributeHelper` / `ConverterScopeHelper` | 〃 | Reading column attributes, `[TypeMap]`, `[TypeHandler<>]` scopes (identical rules to the core generator) |
@@ -406,7 +410,7 @@ internal static class OracleSourceBuilder
 
 ## 6. Pitfalls (only the ones actually hit)
 
-1. **`default(EquatableArray<T>)`** — NRE on enumeration → the generator dies as CS8785 and "all
+1. **An exception in the generator** — it becomes CS8785 (a warning) and "all
    output silently disappears". When the symptom is "no generated files / a flood of CS8795",
    suspect this first.
 2. **An `ISymbol` sneaking into a model** — no exception, but caching dies; it shows up as the IDE
@@ -417,9 +421,8 @@ internal static class OracleSourceBuilder
    nullable return values).
 5. **Zero-warning policy** — analyzer/IDE warnings only show in full on a `--no-incremental`
    clean build.
-6. **Unbalanced `BeginScope`/`EndScope`** in emit — CS errors in generated code are invisible to
-   the harness and only surface in the functional test project. After writing emit code, build the
-   functional tests first.
+6. **Unbalanced `BeginScope`/`EndScope`** in emit — CS errors in the generated code. The harness
+   finds them only in runs with `VerifyCompiles`.
 7. **Line endings** — this repository keeps CRLF in the working tree (.editorconfig) and LF in
    commits (.gitattributes). Bulk edits should preserve EOLs (`File.ReadAllText`/`WriteAllText`).
 
@@ -438,13 +441,13 @@ internal static class OracleSourceBuilder
       also appears in the table
 - [ ] Green across the four layers: harness / functional (Mock) / real DB / AOT
 - [ ] `--no-incremental` clean build with 0 warnings
-- [ ] NuGet ships the generator dll + `SourceGenerateHelper.dll` under `analyzers/dotnet/cs`;
+- [ ] NuGet ships the generator dll under `analyzers/dotnet/cs`;
       verified by consuming the package from a fresh project
 - [ ] Performance check (ratio vs hand-written and Alloc Ratio do not regress)
 
 ## 8. Reading order for the reference implementation
 
-1. `Smart.Data.Accessor.Builders.Postgres.Generator/PostgresQueryBuilderGenerator.cs` (wiring, 25 lines)
+1. `Smart.Data.Accessor.Builders.Postgres.Generator/PostgresQueryBuilderGenerator.cs` (wiring, 30 lines)
 2. `PostgresModelBuilder.cs` (transform + delegate table) → `Models/` (model granularity)
 3. `PostgresSourceBuilder.cs` (dialect emit; `RETURNING` is a good example of a provider-specific concern)
 4. `Smart.Data.Accessor.Shared/Builders/` (the shared mechanics themselves)

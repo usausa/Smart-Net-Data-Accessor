@@ -20,7 +20,7 @@ using SourceGenerateHelper;
 [Generator]
 public sealed class DataAccessorGenerator : IIncrementalGenerator
 {
-    private const string SqlFolderProperty = "build_property.SmartDataAccessor_SqlFolder";
+    private const string SqlFolderProperty = "_SmartDataAccessor_SqlFolder";
     private const string SkipLocalsInitProperty = "SmartDataAccessor_SkipLocalsInit";
 
     public void Initialize(IncrementalGeneratorInitializationContext context)
@@ -42,18 +42,8 @@ public sealed class DataAccessorGenerator : IIncrementalGenerator
         // 指定された SQL フォルダの追加ファイルだけを、アクセサの SQL 解決に渡す。
         // Supply only additional files in the configured SQL folder for SQL resolution.
         var sqlFiles = context.AdditionalTextsProvider
-            .Where(static x => x.Path.EndsWith(".sql", StringComparison.OrdinalIgnoreCase))
-            .Select(static (t, cancellation) => (
-                FullPath: t.Path,
-                Path: Path.GetFileNameWithoutExtension(t.Path),
-                Text: t.GetText(cancellation)?.ToString() ?? string.Empty))
             .Combine(optionProvider)
-            .Where(static pair =>
-            {
-                var parentDir = Path.GetFileName(Path.GetDirectoryName(pair.Left.FullPath));
-                return String.Equals(parentDir, pair.Right.SqlFolder, StringComparison.OrdinalIgnoreCase);
-            })
-            .Select(static (pair, _) => (pair.Left.Path, pair.Left.Text))
+            .SelectMany(static (pair, cancellation) => ReadSqlFile(pair.Left, pair.Right.SqlFolder, cancellation))
             .Collect();
 
         // 宣言からアクセサ単位のモデルを作り、SQL と参照を後段で解決する。
@@ -79,8 +69,6 @@ public sealed class DataAccessorGenerator : IIncrementalGenerator
             .SelectMany(static (results, _) => SelectAccessors(results))
             .WithTrackingName("Accessors");
 
-        context.ReportDiagnostics(collected.SelectMany(static (results, _) => SelectDiagnostics(results)));
-
         // 実装はアクセサ単位で出力し、変更のないアクセサの再生成を避ける。
         // Emit implementations per accessor so unchanged accessors are not regenerated.
         context.RegisterSourceOutput(
@@ -103,6 +91,12 @@ public sealed class DataAccessorGenerator : IIncrementalGenerator
                 static (context, _) => RegistrationModelBuilder.BuildMethodResult(context))
             .WithTrackingName("RegistrationMethodResult")
             .Collect();
+        var hasRegistration = registrationMethods
+            .Select(static (results, _) => results.Any(static x => x.HasValue));
+        context.ReportDiagnostics(collected
+            .Combine(hasRegistration)
+            .SelectMany(static (pair, _) => SelectDiagnostics(pair.Left, pair.Right)));
+
         var registrations = registrationMethods
             .Combine(registryEntries)
             .Select(static (pair, _) => BuildRegistrations(pair.Left, pair.Right));
@@ -115,9 +109,8 @@ public sealed class DataAccessorGenerator : IIncrementalGenerator
     private static Result<OptionModel> SelectOption(AnalyzerConfigOptionsProvider provider)
     {
         var diagnostics = new List<DiagnosticInfo>();
-        var sqlFolder = provider.GlobalOptions.TryGetValue(SqlFolderProperty, out var folder) && !String.IsNullOrWhiteSpace(folder)
-            ? folder
-            : OptionModel.Default.SqlFolder;
+        var folder = provider.GlobalOptions.GetBase64BuildProperty(SqlFolderProperty);
+        var sqlFolder = String.IsNullOrWhiteSpace(folder) ? OptionModel.Default.SqlFolder : folder!;
         // SDA0012: Use the default and warn if the option is invalid.
         // SDA0012: オプションが無効なら既定値を使い、警告する。
         if (!provider.GlobalOptions.TryGetBuildProperty<bool>(SkipLocalsInitProperty, out var skipLocalsInit, out var invalidValue))
@@ -130,6 +123,12 @@ public sealed class DataAccessorGenerator : IIncrementalGenerator
         }
         return new Result<OptionModel>(new OptionModel(sqlFolder, skipLocalsInit), new EquatableArray<DiagnosticInfo>(diagnostics));
     }
+
+    private static ImmutableArray<(string Path, string Text)> ReadSqlFile(AdditionalText file, string sqlFolder, CancellationToken cancellation) =>
+        file.Path.EndsWith(".sql", StringComparison.OrdinalIgnoreCase) &&
+        String.Equals(Path.GetFileName(Path.GetDirectoryName(file.Path)), sqlFolder, StringComparison.OrdinalIgnoreCase)
+            ? [(Path.GetFileNameWithoutExtension(file.Path), file.GetText(cancellation)?.ToString() ?? string.Empty)]
+            : [];
 
     private static void EmitAccessor(SourceProductionContext context, AccessorModel model, OptionModel option)
     {
@@ -159,7 +158,7 @@ public sealed class DataAccessorGenerator : IIncrementalGenerator
         }
     }
 
-    private static IEnumerable<DiagnosticInfo> SelectDiagnostics(ImmutableArray<Result<AccessorModel>> results) =>
+    private static IEnumerable<DiagnosticInfo> SelectDiagnostics(ImmutableArray<Result<AccessorModel>> results, bool hasRegistration) =>
         results.SelectDiagnostics()
             .Concat(HintNameBuilder.FindCollisions(results.SelectValue(), GetHintName).Values
                 .Select(static x => new DiagnosticInfo(
@@ -167,7 +166,28 @@ public sealed class DataAccessorGenerator : IIncrementalGenerator
                     x.Item.Location,
                     GetClassName(x.Item.Namespace, x.Item.ClassName),
                     GetClassName(x.Other.Namespace, x.Other.ClassName))))
+            .Concat(hasRegistration ? [] : SelectServiceTypeDiagnostics(results))
             .Distinct();
+
+    // SDA0017: The module initializer registers one accessor per service type, so the last one wins.
+    // SDA0017: モジュール初期化子での登録はサービスの型ごとに 1 つなので、最後のアクセサだけが残る。
+    private static IEnumerable<DiagnosticInfo> SelectServiceTypeDiagnostics(ImmutableArray<Result<AccessorModel>> results)
+    {
+        foreach (var group in SelectAccessors(results).Where(static x => x.ServiceTypeFullName is not null).GroupBy(static x => x.ServiceTypeFullName!, StringComparer.Ordinal))
+        {
+            var models = group.ToList();
+            var registered = models[^1];
+            foreach (var model in models.Take(models.Count - 1))
+            {
+                yield return new DiagnosticInfo(
+                    Diagnostics.ServiceTypeDuplicated,
+                    model.Location,
+                    model.ServiceTypeFullName!.Replace("global::", string.Empty),
+                    GetClassName(model.Namespace, model.ClassName),
+                    GetClassName(registered.Namespace, registered.ClassName));
+            }
+        }
+    }
 
     private static RegistryEntry CreateRegistryEntry(AccessorModel model)
     {

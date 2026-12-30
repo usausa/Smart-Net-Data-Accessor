@@ -18,7 +18,7 @@
 > §6 落とし穴 — は**共通規約側が正**であり、本書がまだ記載していない規約も含まれる。主なものは以下：
 >
 > - 診断（`RegisterSourceOutput`）とコード生成（`SelectMany` で単位化した provider に対する
->   `RegisterImplementationSourceOutput`）の分離
+>   `RegisterSourceOutput`）の分離
 > - マーカー属性は実行時ライブラリ側に手書きし、`RegisterPostInitializationOutput` では埋め込まない
 > - モデルの命名（主要モデルは `{Xxx}Model`／transform 内部キャリアには `Model` 接尾辞を使わない）、
 >   プロパティ定義順序、プロパティ12以上でセクションコメント必須
@@ -90,9 +90,9 @@ Smart.Data.Accessor のメソッドは 2 軸で決まる。
 </PropertyGroup>
 
 <ItemGroup>
-  <PackageReference Include="Microsoft.CodeAnalysis.Analyzers" Version="5.6.0" PrivateAssets="all" />
-  <PackageReference Include="Microsoft.CodeAnalysis.CSharp" Version="5.6.0" PrivateAssets="all" />
-  <PackageReference Include="SourceGenerateHelper" Version="1.16.0" GeneratePathProperty="true" PrivateAssets="all" />
+  <PackageReference Include="Microsoft.CodeAnalysis.Analyzers" Version="5.13.0" PrivateAssets="all" />
+  <PackageReference Include="Microsoft.CodeAnalysis.CSharp" Version="5.12.0" PrivateAssets="all" />
+  <PackageReference Include="SourceGenerateHelper" Version="2.2.0" PrivateAssets="all" />
 </ItemGroup>
 
 <ItemGroup>
@@ -110,7 +110,7 @@ Smart.Data.Accessor のメソッドは 2 軸で決まる。
   ジェネレータ間のバージョン不整合が構造的に起きない。サードパーティがリポジトリ外で作る場合は
   このフォルダをコピーして同梱する（namespace は `Smart.Data.Accessor.Shared.*` のままでよい）。
 - `SourceGenerateHelper`（SGH）は equatable モデルの基盤（`EquatableArray<T>` / `DiagnosticInfo` /
-  `LocationInfo` / `SourceBuilder` 等）。`GeneratePathProperty=true` は後述のパッケージングとデバッグ用。
+  `LocationInfo` / `SourceBuilder` 等）。ソースとしてジェネレータに取り込まれるので、DLL の同梱は要らない。
 
 ### 2.2 属性パッケージ側 csproj（要点）
 
@@ -121,17 +121,17 @@ Smart.Data.Accessor のメソッドは 2 軸で決まる。
                     PrivateAssets="all" ReferenceOutputAssembly="false" OutputItemType="Analyzer" />
 </ItemGroup>
 
-<!-- NuGet へジェネレータ dll と SGH dll を analyzers として同梱 -->
+<!-- NuGet へジェネレータ dll を analyzers として同梱 -->
 <PropertyGroup>
-  <TargetsForTfmSpecificContentInPackage>$(TargetsForTfmSpecificContentInPackage);PackBuildOutputs</TargetsForTfmSpecificContentInPackage>
-  <NoWarn>$(NoWarn);NU5118;NU5129</NoWarn>
+  <BeforePack>$(BeforePack);PackGenerator</BeforePack>
 </PropertyGroup>
-<Target Name="PackBuildOutputs" DependsOnTargets="SatelliteDllsProjectOutputGroup;DebugSymbolsProjectOutputGroup">
+<Target Name="PackGenerator">
+  <MSBuild Projects="..\<Your>.Builders.Xxx.Generator\<Your>.Builders.Xxx.Generator.csproj"
+           Targets="GetTargetPath" RemoveProperties="TargetFramework;RuntimeIdentifier">
+    <Output TaskParameter="TargetOutputs" ItemName="GeneratorAssembly" />
+  </MSBuild>
   <ItemGroup>
-    <TfmSpecificPackageFile Include="..\<Your>.Builders.Xxx.Generator\bin\$(Configuration)\netstandard2.0\<Your>.Builders.Xxx.Generator.dll"
-                            Pack="true" PackagePath="analyzers/dotnet/cs" Visible="false" />
-    <TfmSpecificPackageFile Include="$(PKGSourceGenerateHelper)\lib\netstandard2.0\SourceGenerateHelper.dll"
-                            Pack="true" PackagePath="analyzers/dotnet/cs" Visible="false" />
+    <None Include="@(GeneratorAssembly)" Pack="true" PackagePath="analyzers/dotnet/cs" Visible="false" />
   </ItemGroup>
 </Target>
 ```
@@ -150,8 +150,7 @@ Smart.Data.Accessor のメソッドは 2 軸で決まる。
    だけを `RegisterSourceOutput` に渡す。シンボルは Compilation 毎に別インスタンスになるため、
    混入するとキャッシュが全く効かず毎キー入力で全再生成になる。
 2. **コレクションは `EquatableArray<T>`（SGH）。** `List<T>`/配列は参照等価なので不可。
-   ⚠ `default(EquatableArray<T>)` は列挙で NRE → ジェネレータ全体が CS8785 で沈黙死する。
-   必ず明示コンストラクタ（`new EquatableArray<T>(items.ToArray())`）か nullable で持つ。
+   `default(EquatableArray<T>)` は空の配列として扱える。
 3. **Model は各ジェネレータが internal に所有し、ジェネレータ間で共有しない。**
    共有してよいのは「メカニクス」（走査・解決・emit の部品）と、メンバ情報を返す
    `XxxInfo` 戻り値（`TypeMapInfo` / `ColumnAttributeInfo` 等）だけ。Model を共有すると
@@ -196,7 +195,7 @@ public sealed class OraInsertAttribute : QueryBuilderAttribute   // ← 派生�
   （`Pg*` / `Ora*` …）を付けるのが同梱プロバイダの規約。
 - プロバイダ固有オプションは名前付きプロパティで（例：Postgres は `Returning`）。
 
-### Step 2 — ジェネレータの配線（1 ファイル・約 25 行）
+### Step 2 — ジェネレータの配線（1 ファイル・約 30 行）
 
 ```csharp
 [Generator]
@@ -211,9 +210,13 @@ public sealed class OracleQueryBuilderGenerator : IIncrementalGenerator
                 static (context, cancellation) => OracleModelBuilder.Build(context, cancellation))
             .WithTrackingName(ClassScanner.TrackingName);
 
-        context.RegisterSourceOutput(provider, static (productionContext, model) =>
+        context.ReportDiagnostics(provider.SelectMany(static (model, _) => model.Diagnostics));
+        var models = provider
+            .Collect()
+            .SelectMany(static (models, _) => SourceOutput.SelectModels(models, static x => (x.Namespace, x.ClassName)));
+        context.RegisterSourceOutput(models, static (productionContext, model) =>
             SourceOutput.Emit(productionContext, model.Namespace, model.ClassName, model.Accessibility,
-                model.Methods, model.Diagnostics, OracleSourceBuilder.EmitMethod, ".Oracle"));
+                model.Methods, OracleSourceBuilder.EmitMethod, ".Oracle"));
     }
 }
 ```
@@ -222,6 +225,8 @@ public sealed class OracleQueryBuilderGenerator : IIncrementalGenerator
   生成するため。
 - `SourceOutput.Emit` の最終引数は **hint 名サフィックス**（`".Oracle"`）。コア Generator や他プロバイダと
   同じクラスへ同時に生成するので、**サフィックス無しだと hint 名が衝突**して片方が消える。必ず固有値を渡す。
+- `SourceOutput.SelectModels` は、名前の大文字小文字だけが違うクラスから 1 つだけを残す。hint 名は大文字小文字を
+  区別しないので、無いとジェネレータが例外で止まる（クラスの診断はコアの SDA0011）。
 
 ### Step 3 — ModelBuilder（transform）
 
@@ -258,7 +263,7 @@ internal static class OracleModelBuilder
 ```
 
 - **`ClassScanner`** が partial 検証・メソッド列挙・属性マッチを、**`MethodResolver`** が
-  メソッド形状（接続引数・値パラメータ・戻り値等）の解決と共通診断（SDA1001〜1014）を肩代わりする。
+  メソッド形状（接続引数・値パラメータ・戻り値等）の解決と共通診断（SDA1001〜1015）を肩代わりする。
   自前で書くのは「属性 → 種別 Model の変換」と**プロバイダ固有の検証**だけ。
 - 種別は enum で持たず、**属性名 → Build デリゲートの対応表**で分岐する（種別追加が表 1 行で済む）。
 - 表の各行は、`MethodResolver` が値パラメータとエンティティの列を組にする規則 **`ParameterPairing`** も
@@ -302,7 +307,7 @@ internal static class OracleSourceBuilder
 
 ### Step 6 — 診断
 
-- 共有診断（SDA1001〜1014：partial でない、builder 属性重複、エンティティ解決不能等）は
+- 共有診断（SDA1001〜1015：partial でない、builder 属性重複、エンティティ解決不能等）は
   `BuilderDiagnostics`（共有ソース）にあり、`ClassScanner`/`MethodResolver` が自動で出す。
 - **プロバイダ固有の診断はサードパーティ独自の ID プレフィックス**（例：`ORA0001`）で自前定義する。
   `SDA` 帯はコア/同梱プロバイダが採番管理しているため使わない。
@@ -342,7 +347,7 @@ internal static class OracleSourceBuilder
 
 | レイヤ | 手段 | 検証できること / できないこと |
 | --- | --- | --- |
-| ハーネス | `GeneratorTestHelper` 流（`CSharpGeneratorDriver` にコア＋自作の 2 ジェネレータを載せる） | 生成テキストの形・診断 ID。**生成コードの CS エラーと DB 実行は検査できない** |
+| ハーネス | `GeneratorTestHelper` 流（`CSharpGeneratorDriver` にコア＋自作の 2 ジェネレータを載せる） | 生成テキストの形・診断 ID・生成コードの CS エラー（`VerifyCompiles`）。**DB 実行は検査できない** |
 | 機能テスト | Mock 接続（`Usa.Smart.Mock.Data`）で実行 | 生成コードが実際にコンパイル・実行できること、`cmd.CommandText`・パラメータ束縛の中身 |
 | 実 DB スモーク | テンポラリ project ＋実プロバイダ | 方言 SQL が本物の DB で通ること（**必須**。ハーネスでは絶対に取れない） |
 | AOT | `PublishAot=true` の smoke | 生成コードの AOT 互換（emit が静的呼び出しだけなら通常グリーン） |
@@ -366,8 +371,8 @@ internal static class OracleSourceBuilder
 | `MethodResolver` / `MethodResolution` / `ParameterPairing` | 〃 | メソッド形状の解決（接続引数・値パラメータと列の組・戻り値）と共通診断 |
 | `ColumnBinding` / `ParameterBinding` | 〃 | エンティティ列（`[Name]`/`[Key]`/`[DatabaseManaged]`/`[Ignore]`）と値パラメータの束縛。どちらも `ValueBindingResolver` が解決した `ValueBindingInfo` を持つ |
 | `SqlEmit` | 〃 | `__QueryBuilder` の開閉、`CommandText`、パラメータ束縛 emit（`QueryBuilderMethodSuffix` 定数もここ） |
-| `SourceOutput` | 〃 | ファイルヘッダ・partial class の外殻・診断報告・hint 名（サフィックス付き） |
-| `BuilderDiagnostics` | 〃 | 共有診断 SDA1001〜1014 |
+| `SourceOutput` | 〃 | ファイルヘッダ・partial class の外殻・hint 名（サフィックス付き） |
+| `BuilderDiagnostics` | 〃 | 共有診断 SDA1001〜1015 |
 | `ValueBindingResolver` / `ValueBindingInfo` | `Shared/Helpers/` | 値の `DbType`・サイズ・enum のキャスト・プロバイダーの `DbType`・converter（`[DbType]`・`[DbType<TEnum>]`・`[AnsiString]`・`[SqlSize]`・`[TypeHandler<>]`・`[TypeMap]`）を 1 つの優先順位で解決する。コア Generator とビルダーで共有 |
 | `CodeExpressionHelper` | 〃 | C# 文字列リテラル化（`StringLiteral`）、パラメータ束縛と converter 呼び出しの式 |
 | `ColumnAttributeHelper` / `MappingAttributeHelper` / `ConverterScopeHelper` | 〃 | 列属性・`[TypeMap]`・`[TypeHandler<>]` スコープの読み取り（コア Generator と同一規則） |
@@ -379,7 +384,7 @@ internal static class OracleSourceBuilder
 
 ## 6. 落とし穴（実際に踏んだものだけ）
 
-1. **`default(EquatableArray<T>)`** — 列挙で NRE → ジェネレータが CS8785 で「全生成が黙って消える」。
+1. **ジェネレータの例外** — CS8785（警告）になり「全生成が黙って消える」。
    症状が「生成物が無い／CS8795 が大量」のときはまずこれを疑う。
 2. **Model への `ISymbol` 混入** — 例外は出ないがキャッシュが死に、大規模ソリューションで
    IDE が重くなる形で顕在化する。Model のフィールドは string/プリミティブ/`EquatableArray`/
@@ -389,8 +394,7 @@ internal static class OracleSourceBuilder
    （`NotNullWhen` 等は使えないので nullable 戻り値スタイルにする）。
 5. **0 warning 運用** — analyzer/IDE 系警告は `--no-incremental` の clean build でのみ全量出る。
 6. **struct/ブロックの閉じ忘れ**（`SourceBuilder.BeginScope`/`EndScope` の対応） — 生成コードの
-   CS エラーはハーネスで検出されないため、機能テストまで進んで初めて分かる。emit を書いたら
-   まず機能テストプロジェクトでビルドすること。
+   CS エラーになる。ハーネスは `VerifyCompiles` を付けた実行でだけ検出する。
 7. **行末** — working tree は CRLF（.editorconfig）、commit は LF（.gitattributes）。一括置換は
    `File.ReadAllText/WriteAllText` 系で EOL を保存する。
 
@@ -407,13 +411,13 @@ internal static class OracleSourceBuilder
 - [ ] リポジトリ直下に `Diagnostics.md` があり、messageFormat の属性名が表にも現れる
 - [ ] ハーネス／機能（Mock）／実 DB／AOT の 4 層で green
 - [ ] `--no-incremental` clean build 0 warning
-- [ ] NuGet に `analyzers/dotnet/cs` としてジェネレータ dll＋`SourceGenerateHelper.dll` を同梱、
+- [ ] NuGet に `analyzers/dotnet/cs` としてジェネレータ dll を同梱、
       新規プロジェクトで PackageReference して生成が走ることを確認
 - [ ] 性能検証（対直書き Ratio・Alloc Ratio が基準から悪化しないこと）
 
 ## 8. 参照実装の読み順
 
-1. `Smart.Data.Accessor.Builders.Postgres.Generator/PostgresQueryBuilderGenerator.cs`（配線・25 行）
+1. `Smart.Data.Accessor.Builders.Postgres.Generator/PostgresQueryBuilderGenerator.cs`（配線・30 行）
 2. 同 `PostgresModelBuilder.cs`（transform と対応表）→ `Models/`（equatable Model の粒度）
 3. 同 `PostgresSourceBuilder.cs`（方言 emit。`RETURNING` がプロバイダ固有処理の好例）
 4. `Smart.Data.Accessor.Shared/Builders/`（共有メカニクスの実体）

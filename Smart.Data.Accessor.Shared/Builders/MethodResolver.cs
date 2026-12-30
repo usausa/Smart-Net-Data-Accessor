@@ -204,7 +204,7 @@ internal static class MethodResolver
             if ((column is { } paired) && !ValueBindingResolver.HasValueAttributes(attributes) && IsSameValueType(parameter.Type, paired.Symbol.Type))
             {
                 borrowed = paired.Symbol;
-                attributes = paired.Symbol.GetAttributes();
+                attributes = paired.Symbol.GetColumnAttributes();
             }
 
             var problems = new List<ValueBindingProblem>();
@@ -253,7 +253,7 @@ internal static class MethodResolver
     {
         var property = column.Symbol;
         var problems = new List<ValueBindingProblem>();
-        var binding = ValueBindingResolver.Resolve(property.Type, property.GetAttributes(), scope, false, problems);
+        var binding = ValueBindingResolver.Resolve(property.Type, property.GetColumnAttributes(), scope, false, problems);
         foreach (var problem in problems)
         {
             if (bindsValues || !IsConverterProblem(problem.Kind))
@@ -309,7 +309,7 @@ internal static class MethodResolver
         var list = new List<EntityColumn>();
         foreach (var property in entityType.GetInstanceProperties())
         {
-            if ((property.DeclaredAccessibility != Accessibility.Public) || (property.GetMethod is null))
+            if ((property.DeclaredAccessibility != Accessibility.Public) || (property.GetOwnOrInheritedGetMethod() is null))
             {
                 continue;
             }

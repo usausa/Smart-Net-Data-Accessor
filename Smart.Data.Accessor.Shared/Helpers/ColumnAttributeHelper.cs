@@ -18,7 +18,7 @@ internal static class ColumnAttributeHelper
         var keyOrder = 0;
         var isDatabaseManaged = false;
         var isIgnored = false;
-        foreach (var attribute in property.GetAttributes())
+        foreach (var attribute in property.GetColumnAttributes())
         {
             switch (attribute.AttributeClass?.ToDisplayString())
             {

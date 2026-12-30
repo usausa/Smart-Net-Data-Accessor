@@ -22,7 +22,10 @@ public sealed class SqlServerQueryBuilderGenerator : IIncrementalGenerator
             .WithTrackingName(ClassScanner.TrackingName);
 
         context.ReportDiagnostics(provider.SelectMany(static (model, _) => model.Diagnostics));
-        context.RegisterSourceOutput(provider, static (productionContext, model) =>
+        var models = provider
+            .Collect()
+            .SelectMany(static (models, _) => SourceOutput.SelectModels(models, static x => (x.Namespace, x.ClassName)));
+        context.RegisterSourceOutput(models, static (productionContext, model) =>
             SourceOutput.Emit(productionContext, model.Namespace, model.ClassName, model.Accessibility, model.Methods, SqlServerSourceBuilder.EmitMethod, ".SqlServer"));
     }
 }

@@ -162,6 +162,14 @@ internal static class Diagnostics
         defaultSeverity: DiagnosticSeverity.Info,
         isEnabledByDefault: true);
 
+    public static DiagnosticDescriptor ServiceTypeDuplicated { get; } = new(
+        id: "SDA0017",
+        title: "Service type has more than one accessor",
+        messageFormat: "[DataAccessor] service type is implemented by more than one class, and only the last one is registered. type=[{0}], class=[{1}], registered=[{2}]",
+        category: "Usage",
+        defaultSeverity: DiagnosticSeverity.Warning,
+        isEnabledByDefault: true);
+
     // ==================================================================
     // SDA01xx — method structure / command-source exclusivity
     // ==================================================================
@@ -488,6 +496,15 @@ internal static class Diagnostics
         defaultSeverity: DiagnosticSeverity.Warning,
         isEnabledByDefault: true);
 
+    public static DiagnosticDescriptor QueryElementNotCreatable { get; } = new(
+        id: "SDA0315",
+        title: "Query element type cannot be created",
+        messageFormat: "Query element type cannot be created. method=[{0}], type=[{1}]",
+        category: "Usage",
+        defaultSeverity: DiagnosticSeverity.Error,
+        isEnabledByDefault: true,
+        customTags: DiagnosticTags.NotSuppressible);
+
     // ==================================================================
     // SDA04xx — SQL-file resolution
     // ==================================================================
@@ -671,6 +688,15 @@ internal static class Diagnostics
         category: "Sql",
         defaultSeverity: DiagnosticSeverity.Warning,
         isEnabledByDefault: true);
+
+    public static DiagnosticDescriptor InParameterNotCollection { get; } = new(
+        id: "SDA0515",
+        title: "SQL IN parameter is not a collection",
+        messageFormat: "SQL IN parameter is not a collection of values. method=[{0}], parameter=[{1}]",
+        category: "Sql",
+        defaultSeverity: DiagnosticSeverity.Error,
+        isEnabledByDefault: true,
+        customTags: DiagnosticTags.NotSuppressible);
 
     // ==================================================================
     // SDA06xx — DI registration method

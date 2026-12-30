@@ -1060,12 +1060,10 @@ public sealed class GeneratedCodeTests
     }
 
     [Fact]
-    public void RecordNonPositionalRequiredMemberReceivesDefaultInInitializer()
+    public void RecordNonPositionalRequiredMemberIsReadInInitializer()
     {
-        // record 主 ctor 外(非位置)の required メンバはマップ対象外だが、ctor 呼び出し後の初期化子で
-        // default! を設定する(設定しないと CS9035 で生成コードが壊れる)。
-        // A required member outside the record primary ctor (non-positional) is unmapped, but the trailing
-        // initializer sets default! (otherwise the generated code breaks with CS9035).
+        // record 主 ctor 外(非位置)の required メンバは、ctor 呼び出し後の初期化子で列から読む。
+        // A required member outside the record primary ctor (non-positional) is read in the trailing initializer.
         const string source = """
             using System.Collections.Generic;
             using System.Data.Common;
@@ -1086,9 +1084,8 @@ public sealed class GeneratedCodeTests
 
         var text = GeneratorTestHelper.Run(source, ("Accessor.List", "select Id from T")).AllGeneratedText;
 
-        Assert.Contains(") { Name = default! };", text, StringComparison.Ordinal);
+        Assert.Contains("Name = o.Name < 0 ? default(string)! : ", text, StringComparison.Ordinal);
         Assert.DoesNotContain("Name: ", text, StringComparison.Ordinal);
-        Assert.DoesNotContain("o.Name", text, StringComparison.Ordinal);
     }
 
     [Fact]
