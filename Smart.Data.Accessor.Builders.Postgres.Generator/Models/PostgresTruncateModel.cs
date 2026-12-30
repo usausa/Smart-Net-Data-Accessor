@@ -7,6 +7,6 @@ using SourceGenerateHelper;
 // TRUNCATE TABLE <table>.
 internal sealed record PostgresTruncateModel(
     string MethodName,
-    string TableName,
+    TableBinding Table,
     EquatableArray<ParameterBinding> ValueParams)
-    : PostgresMethodModel(MethodName, TableName, ValueParams);
+    : PostgresMethodModel(MethodName, Table, ValueParams);

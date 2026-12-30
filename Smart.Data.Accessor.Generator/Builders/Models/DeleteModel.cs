@@ -8,6 +8,7 @@ using SourceGenerateHelper;
 // DELETE FROM <table> WHERE <bind params, keyed to key columns when an entity type is present>.
 internal sealed record DeleteModel(
     string MethodName,
-    string TableName,
-    EquatableArray<ParameterBinding> ValueParams)
-    : StandardMethodModel(MethodName, TableName, ValueParams);
+    TableBinding Table,
+    EquatableArray<ParameterBinding> ValueParams,
+    EquatableArray<ConditionBinding> Conditions)
+    : StandardMethodModel(MethodName, Table, ValueParams);

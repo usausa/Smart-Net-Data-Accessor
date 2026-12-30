@@ -39,7 +39,11 @@ public static class DataAccessorRegistry
     {
         if (!Factories.TryGetValue(serviceType, out var factory))
         {
-            throw new InvalidOperationException($"DataAccessor not registered: {serviceType}");
+            RuntimeHelpers.RunModuleConstructor(serviceType.Module.ModuleHandle);
+            if (!Factories.TryGetValue(serviceType, out factory))
+            {
+                throw new InvalidOperationException($"DataAccessor not registered: {serviceType}");
+            }
         }
         return factory(provider);
     }

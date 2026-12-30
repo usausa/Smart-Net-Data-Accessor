@@ -12,6 +12,8 @@ public sealed class SqlMergeAttribute : QueryBuilderAttribute
 
     public string? Table { get; set; }
 
+    public bool HoldLock { get; set; }
+
     public SqlMergeAttribute()
     {
     }

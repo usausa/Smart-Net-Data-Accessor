@@ -22,4 +22,17 @@ public sealed class ResolverDbProviderSelectorTests
 
         Assert.Same(provider, selector.GetProvider("main"));
     }
+
+    [Fact]
+    public void GetProviderThrowsForUnknownName()
+    {
+        var config = new ResolverConfig();
+        config.Bind<IDbProvider>().ToConstant(new DelegateDbProvider(static () => new MockDbConnection())).Keyed("main");
+        using var resolver = config.ToResolver();
+
+        var selector = new ResolverDbProviderSelector(resolver);
+
+        var exception = Assert.Throws<KeyNotFoundException>(() => selector.GetProvider("typo"));
+        Assert.Equal("Provider not found. name=[typo]", exception.Message);
+    }
 }

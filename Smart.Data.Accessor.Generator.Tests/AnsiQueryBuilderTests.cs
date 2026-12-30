@@ -405,4 +405,32 @@ public sealed class AnsiQueryBuilderTests
         // The enum binds via an underlying-type cast.
         Assert.Contains("(object?)(int)entity.Status", text, StringComparison.Ordinal);
     }
+
+    [Theory]
+    [InlineData("[Limit] int limit", "FROM \\\"Users\\\" LIMIT @limit\"")]
+    [InlineData("[Offset] int offset", "FROM \\\"Users\\\" LIMIT 9223372036854775807 OFFSET @offset\"")]
+    public void SelectPagingWithSingleParameter(string parameter, string expected)
+    {
+        var source = $$"""
+            using System.Collections.Generic;
+            using Smart.Data.Accessor.Attributes;
+
+            internal sealed class Entity
+            {
+                public long Id { get; set; }
+            }
+
+            [DataAccessor]
+            internal sealed partial class Accessor
+            {
+                [Select(typeof(Entity), Table = "Users")]
+                [Query]
+                public partial IReadOnlyList<Entity> List({{parameter}});
+            }
+            """;
+
+        var text = GeneratorTestHelper.Run(source).AllGeneratedText;
+
+        Assert.Contains(expected, text, StringComparison.Ordinal);
+    }
 }

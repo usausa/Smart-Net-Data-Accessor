@@ -293,8 +293,133 @@ public static class ExecuteHelper
             return typed;
         }
 
-        return ConvertTo<T>(raw);
+        return IsDateOrTime<T>() ? ReadDateOrTime<T>(reader, ordinal) : ConvertTo<T>(raw);
     }
+
+    [MethodImpl(MethodImplOptions.NoInlining)]
+    private static T ReadDateOrTime<T>(DbDataReader reader, int ordinal)
+    {
+        var target = TypeCache<T>.Target;
+        if (target == typeof(DateOnly))
+        {
+            return (T)(object)reader.GetFieldValue<DateOnly>(ordinal);
+        }
+        if (target == typeof(TimeOnly))
+        {
+            return (T)(object)reader.GetFieldValue<TimeOnly>(ordinal);
+        }
+        if (target == typeof(DateTimeOffset))
+        {
+            return (T)(object)reader.GetFieldValue<DateTimeOffset>(ordinal);
+        }
+        return (T)(object)reader.GetFieldValue<TimeSpan>(ordinal);
+    }
+
+    //--------------------------------------------------------------------------------
+    // Raw substitution helpers
+    //--------------------------------------------------------------------------------
+
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    public static void AppendRaw(StringBuilder sql, string? value) => sql.Append(value);
+
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    public static void AppendRaw(StringBuilder sql, char[]? value) => sql.Append(value);
+
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    public static void AppendRaw(StringBuilder sql, ReadOnlySpan<char> value) => sql.Append(value);
+
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    public static void AppendRaw(StringBuilder sql, StringBuilder? value) => sql.Append(value);
+
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    public static void AppendRaw(StringBuilder sql, bool value) => sql.Append(value);
+
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    public static void AppendRaw(StringBuilder sql, char value) => sql.Append(value);
+
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    public static void AppendRaw(StringBuilder sql, int value)
+    {
+        if (value >= 0)
+        {
+            sql.Append(value);
+        }
+        else
+        {
+            sql.Append('-').Append(unchecked((uint)-value));
+        }
+    }
+
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    public static void AppendRaw(StringBuilder sql, long value)
+    {
+        if (value >= 0)
+        {
+            sql.Append(value);
+        }
+        else
+        {
+            sql.Append('-').Append(unchecked((ulong)-value));
+        }
+    }
+
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    public static void AppendRaw(StringBuilder sql, sbyte value) => AppendRaw(sql, (int)value);
+
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    public static void AppendRaw(StringBuilder sql, short value) => AppendRaw(sql, (int)value);
+
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    public static void AppendRaw(StringBuilder sql, byte value) => sql.Append(value);
+
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    public static void AppendRaw(StringBuilder sql, ushort value) => sql.Append(value);
+
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    public static void AppendRaw(StringBuilder sql, uint value) => sql.Append(value);
+
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    public static void AppendRaw(StringBuilder sql, ulong value) => sql.Append(value);
+
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    public static void AppendRaw<T>(StringBuilder sql, T value)
+        where T : struct, ISpanFormattable =>
+        sql.Append(CultureInfo.InvariantCulture, $"{value}");
+
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    public static void AppendRaw<T>(StringBuilder sql, T? value)
+        where T : struct, ISpanFormattable
+    {
+        if (value.HasValue)
+        {
+            AppendRaw(sql, value.GetValueOrDefault());
+        }
+    }
+
+    public static void AppendRaw(StringBuilder sql, object? value)
+    {
+        switch (value)
+        {
+            case string x:
+                sql.Append(x);
+                break;
+            case int x:
+                AppendRaw(sql, x);
+                break;
+            case long x:
+                AppendRaw(sql, x);
+                break;
+            case IFormattable x:
+                sql.Append(x.ToString(null, CultureInfo.InvariantCulture));
+                break;
+            default:
+                sql.Append(value);
+                break;
+        }
+    }
+
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    public static void AppendRaw(StringBuilder sql, [InterpolatedStringHandlerArgument(nameof(sql))] ref RawSqlInterpolatedStringHandler handler) => handler.AppendTo(sql);
 
     //--------------------------------------------------------------------------------
     // Shared coercion slow path (ConvertScalar / GetOutputValue / GetValue)
@@ -309,8 +434,57 @@ public static class ExecuteHelper
         {
             return (T)Enum.ToObject(TypeCache<T>.Target, raw);
         }
+        if (IsDateOrTime<T>() && (ConvertDateOrTime(TypeCache<T>.Target, raw) is { } converted))
+        {
+            return (T)converted;
+        }
         return (T)Convert.ChangeType(raw, TypeCache<T>.Target, CultureInfo.InvariantCulture);
     }
+
+    private static object? ConvertDateOrTime(Type target, object raw)
+    {
+        if (target == typeof(DateOnly))
+        {
+            return raw switch
+            {
+                DateTime { TimeOfDay.Ticks: 0 } x => DateOnly.FromDateTime(x),
+                string x => DateOnly.Parse(x, CultureInfo.InvariantCulture),
+                _ => null
+            };
+        }
+        if (target == typeof(TimeOnly))
+        {
+            return raw switch
+            {
+                TimeSpan x => TimeOnly.FromTimeSpan(x),
+                string x => TimeOnly.Parse(x, CultureInfo.InvariantCulture),
+                _ => null
+            };
+        }
+        if (target == typeof(DateTimeOffset))
+        {
+            return raw switch
+            {
+                DateTime { Kind: DateTimeKind.Utc } x => new DateTimeOffset(x),
+                string x => DateTimeOffset.Parse(x, CultureInfo.InvariantCulture, DateTimeStyles.AssumeUniversal),
+                _ => null
+            };
+        }
+        return raw switch
+        {
+            TimeOnly x => x.ToTimeSpan(),
+            string x => TimeSpan.Parse(x, CultureInfo.InvariantCulture),
+            _ => null
+        };
+    }
+
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    private static bool IsDateOrTime<T>() =>
+        typeof(T).IsValueType &&
+        ((typeof(T) == typeof(DateOnly)) || (typeof(T) == typeof(DateOnly?)) ||
+         (typeof(T) == typeof(TimeOnly)) || (typeof(T) == typeof(TimeOnly?)) ||
+         (typeof(T) == typeof(DateTimeOffset)) || (typeof(T) == typeof(DateTimeOffset?)) ||
+         (typeof(T) == typeof(TimeSpan)) || (typeof(T) == typeof(TimeSpan?)));
 
     // Per-T conversion metadata resolved once. Nullable.GetUnderlyingType walks the generic
     // definition and allocates on every call; a static generic holder reduces the per-call cost

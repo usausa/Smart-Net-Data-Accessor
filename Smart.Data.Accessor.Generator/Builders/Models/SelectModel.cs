@@ -8,8 +8,8 @@ using SourceGenerateHelper;
 // SELECT <columns> FROM <table> [provider paging]. Entity required; paging from [Limit]/[Offset] params.
 internal sealed record SelectModel(
     string MethodName,
-    string TableName,
+    TableBinding Table,
     EquatableArray<ParameterBinding> ValueParams,
     EquatableArray<ColumnBinding> Columns,
     bool HasEntityType)
-    : StandardMethodModel(MethodName, TableName, ValueParams);
+    : StandardMethodModel(MethodName, Table, ValueParams);

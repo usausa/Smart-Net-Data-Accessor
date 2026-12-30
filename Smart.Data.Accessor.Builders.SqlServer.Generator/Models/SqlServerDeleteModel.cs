@@ -8,7 +8,8 @@ using SourceGenerateHelper;
 // DELETE (with OUTPUT clause). WHERE = bind parameters (mapped to key columns).
 internal sealed record SqlServerDeleteModel(
     string MethodName,
-    string TableName,
+    TableBinding Table,
     EquatableArray<ParameterBinding> ValueParams,
+    EquatableArray<ConditionBinding> Conditions,
     string? OutputColumns)
-    : SqlServerMethodModel(MethodName, TableName, ValueParams);
+    : SqlServerMethodModel(MethodName, Table, ValueParams);

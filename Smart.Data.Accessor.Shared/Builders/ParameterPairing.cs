@@ -4,5 +4,7 @@ internal enum ParameterPairing
 {
     None,
     ByName,
-    KeysInOrder
+    KeysInOrder,
+    Entity,
+    Paging
 }

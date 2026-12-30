@@ -1,5 +1,7 @@
 namespace Smart.Data.Accessor.Tests;
 
+using System.Data.Common;
+
 using Smart.Data.Accessor.Tests.Accessors;
 using Smart.Data.Accessor.Tests.Mock;
 using Smart.Data.Accessor.Tests.Models;
@@ -53,6 +55,28 @@ public sealed class BuilderTests
 
         var accessor = new BuilderAccessor();
         var affected = accessor.DeleteById(con, 9);
+
+        Assert.Equal(1, affected);
+    }
+
+    [Fact]
+    public void DeleteByEntityBindsKeyValue()
+    {
+        using var con = new MockDbConnection();
+        con.SetupCommand(static cmd =>
+        {
+            cmd.Executing = static x =>
+            {
+                Assert.Equal("DELETE FROM \"Data\" WHERE \"Id\" = @Id", x.CommandText);
+                var parameter = Assert.Single(x.Parameters.Cast<DbParameter>());
+                Assert.Equal("@Id", parameter.ParameterName);
+                Assert.Equal(9L, parameter.Value);
+            };
+            cmd.SetupResult(1);
+        });
+
+        var accessor = new BuilderAccessor();
+        var affected = accessor.Delete(con, new DataEntity { Id = 9, Name = "Bob" });
 
         Assert.Equal(1, affected);
     }

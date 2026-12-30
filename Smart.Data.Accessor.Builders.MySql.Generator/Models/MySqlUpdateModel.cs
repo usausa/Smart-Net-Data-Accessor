@@ -8,9 +8,9 @@ using SourceGenerateHelper;
 // UPDATE. SET = non-key, non-[DatabaseManaged] columns; WHERE = [Key] columns. Entity mode only.
 internal sealed record MySqlUpdateModel(
     string MethodName,
-    string TableName,
+    TableBinding Table,
     EquatableArray<ParameterBinding> ValueParams,
     EquatableArray<ColumnBinding> Columns,
     string? EntityParamName,
     bool HasEntityType)
-    : MySqlMethodModel(MethodName, TableName, ValueParams);
+    : MySqlMethodModel(MethodName, Table, ValueParams);

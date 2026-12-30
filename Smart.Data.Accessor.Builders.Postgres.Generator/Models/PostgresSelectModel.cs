@@ -8,8 +8,8 @@ using SourceGenerateHelper;
 // SELECT <columns> FROM <table> [LIMIT/OFFSET paging]. Entity required.
 internal sealed record PostgresSelectModel(
     string MethodName,
-    string TableName,
+    TableBinding Table,
     EquatableArray<ParameterBinding> ValueParams,
     EquatableArray<ColumnBinding> Columns,
     bool HasEntityType)
-    : PostgresMethodModel(MethodName, TableName, ValueParams);
+    : PostgresMethodModel(MethodName, Table, ValueParams);

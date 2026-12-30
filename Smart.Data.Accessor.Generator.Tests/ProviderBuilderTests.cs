@@ -120,6 +120,35 @@ public sealed class ProviderBuilderTests
         Assert.Contains("AddInParameter(__cmd, \"@Name\", entity.Name", text, StringComparison.Ordinal);
     }
 
+    [Theory]
+    [InlineData("", "MERGE INTO [Data] AS T USING")]
+    [InlineData(", HoldLock = false", "MERGE INTO [Data] AS T USING")]
+    [InlineData(", HoldLock = true", "MERGE INTO [Data] WITH (HOLDLOCK) AS T USING")]
+    public void SqlServerMergeAddsHoldLockOnlyWhenRequested(string option, string expected)
+    {
+        var source = $$"""
+            using Smart.Data.Accessor.Attributes;
+
+            internal sealed class Entity
+            {
+                [Key]
+                public int Id { get; set; }
+
+                public string Name { get; set; } = string.Empty;
+            }
+
+            [DataAccessor]
+            internal sealed partial class Accessor
+            {
+                [SqlMerge(typeof(Entity), Table = "Data"{{option}})]
+                [Execute]
+                public partial int Save(Entity entity);
+            }
+            """;
+
+        Assert.Contains("__cmd.CommandText = \"" + expected, GeneratorTestHelper.Run(source).AllGeneratedText, StringComparison.Ordinal);
+    }
+
     // identity 主キー([Key]+[DatabaseManaged])の MERGE：USING(＝ON の突合値)には Id を含め、
     // WHEN NOT MATCHED の INSERT からは除外する(LocalDB 実機で発見した 207 の回帰テスト)。
     // MERGE with an identity primary key ([Key]+[DatabaseManaged]): the USING source (= the ON match value)

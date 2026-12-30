@@ -8,8 +8,8 @@ using SourceGenerateHelper;
 // INSERT. Entity mode when EntityParamName is set (columns from Columns, excluding [DatabaseManaged]); otherwise parameter mode (columns / values from the bind parameters).
 internal sealed record InsertModel(
     string MethodName,
-    string TableName,
+    TableBinding Table,
     EquatableArray<ParameterBinding> ValueParams,
     EquatableArray<ColumnBinding> Columns,
     string? EntityParamName)
-    : StandardMethodModel(MethodName, TableName, ValueParams);
+    : StandardMethodModel(MethodName, Table, ValueParams);

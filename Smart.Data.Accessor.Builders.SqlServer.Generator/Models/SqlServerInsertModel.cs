@@ -8,9 +8,9 @@ using SourceGenerateHelper;
 // INSERT (with OUTPUT clause). Entity mode when EntityParamName is set; otherwise parameter mode.
 internal sealed record SqlServerInsertModel(
     string MethodName,
-    string TableName,
+    TableBinding Table,
     EquatableArray<ParameterBinding> ValueParams,
     EquatableArray<ColumnBinding> Columns,
     string? EntityParamName,
     string? OutputColumns)
-    : SqlServerMethodModel(MethodName, TableName, ValueParams);
+    : SqlServerMethodModel(MethodName, Table, ValueParams);

@@ -133,4 +133,12 @@ internal static class BuilderDiagnostics
         category: "Mapping",
         defaultSeverity: DiagnosticSeverity.Warning,
         isEnabledByDefault: true);
+
+    public static DiagnosticDescriptor ParameterUnused { get; } = new(
+        id: "SDA1015",
+        title: "Method parameter is unused by the builder",
+        messageFormat: "Method parameter is never used by the builder. method=[{0}], parameter=[{1}]",
+        category: "Builder",
+        defaultSeverity: DiagnosticSeverity.Warning,
+        isEnabledByDefault: true);
 }

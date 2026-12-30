@@ -675,7 +675,7 @@ internal static class AccessorSourceBuilder
 
             EmitDirectedParameter(
                 builder,
-                CodeExpressionHelper.StringLiteral(method.BindMarker + parameter.Name),
+                CodeExpressionHelper.StringLiteral(method.BindMarker + parameter.ParamName),
                 $"__op_{parameter.Name}",
                 CSharpIdentifier.Escape(parameter.Name),
                 parameter.Direction,
@@ -727,7 +727,7 @@ internal static class AccessorSourceBuilder
 
             EmitDirectedParameter(
                 builder,
-                CodeExpressionHelper.StringLiteral(method.BindMarker + parameter.Name),
+                CodeExpressionHelper.StringLiteral(method.BindMarker + parameter.ParamName),
                 $"__op_{parameter.Name}",
                 CSharpIdentifier.Escape(parameter.Name),
                 parameter.Direction,

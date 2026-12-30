@@ -4,7 +4,7 @@ using Smart.Resolver;
 
 // Multi-source provider selector (Pattern B with [Provider("name")]). The generated accessor calls
 // providerSelector.GetProvider("name"); this resolves the keyed IDbProvider from the Smart.Resolver
-// container (resolver.Get<IDbProvider>(name)).
+// container (resolver.TryGet(typeof(IDbProvider), name)).
 public sealed class ResolverDbProviderSelector : IDbProviderSelector
 {
     private readonly IResolver resolver;
@@ -16,6 +16,8 @@ public sealed class ResolverDbProviderSelector : IDbProviderSelector
 
     public IDbProvider GetProvider(object parameter)
     {
-        return resolver.Get<IDbProvider>((string)parameter);
+        return resolver.TryGet(typeof(IDbProvider), (string)parameter, out var provider) ? (IDbProvider)provider : throw NotFound(parameter);
     }
+
+    private static KeyNotFoundException NotFound(object parameter) => new($"Provider not found. name=[{parameter}]");
 }

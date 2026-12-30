@@ -27,10 +27,10 @@ internal static class StandardSourceBuilder
                 EmitDelete(builder, model);
                 break;
             case CountModel model:
-                SqlEmit.EmitCommandText(builder, "SELECT COUNT(*) FROM " + Quote(model.TableName));
+                SqlEmit.EmitCommandText(builder, "SELECT COUNT(*) FROM " + Quote(model.Table));
                 break;
             case TruncateModel model:
-                SqlEmit.EmitCommandText(builder, "TRUNCATE TABLE " + Quote(model.TableName));
+                SqlEmit.EmitCommandText(builder, "TRUNCATE TABLE " + Quote(model.Table));
                 break;
             case SelectModel model:
                 EmitSelect(builder, model);
@@ -52,7 +52,7 @@ internal static class StandardSourceBuilder
             var columns = model.Columns.Where(static x => !x.Flags.IsDatabaseManaged()).ToList();
             var columnSql = String.Join(", ", columns.Select(x => Quote(x.ColumnName)));
             var valueSql = String.Join(", ", columns.Select(x => model.BindMarker + x.PropertyName));
-            SqlEmit.EmitCommandText(builder, $"INSERT INTO {Quote(model.TableName)} ({columnSql}) VALUES ({valueSql})");
+            SqlEmit.EmitCommandText(builder, $"INSERT INTO {Quote(model.Table)} ({columnSql}) VALUES ({valueSql})");
             foreach (var column in columns)
             {
                 SqlEmit.EmitColumnParameter(builder, model.BindMarker + column.PropertyName, SqlEmit.MemberAccess(model.EntityParamName, column.PropertyName), column);
@@ -65,7 +65,7 @@ internal static class StandardSourceBuilder
             var bindParams = SqlEmit.BindParams(model.ValueParams);
             var columnSql = String.Join(", ", bindParams.Select(x => Quote(x.ColumnName)));
             var valueSql = String.Join(", ", bindParams.Select(x => model.BindMarker + x.Name));
-            SqlEmit.EmitCommandText(builder, $"INSERT INTO {Quote(model.TableName)} ({columnSql}) VALUES ({valueSql})");
+            SqlEmit.EmitCommandText(builder, $"INSERT INTO {Quote(model.Table)} ({columnSql}) VALUES ({valueSql})");
             foreach (var parameter in bindParams)
             {
                 SqlEmit.EmitValueParamBinding(builder, parameter, model.BindMarker);
@@ -77,7 +77,7 @@ internal static class StandardSourceBuilder
     {
         if (!model.HasEntityType || (model.EntityParamName is null))
         {
-            SqlEmit.EmitCommandText(builder, "UPDATE " + Quote(model.TableName) + " SET ");
+            SqlEmit.EmitCommandText(builder, "UPDATE " + Quote(model.Table) + " SET ");
             return;
         }
 
@@ -88,7 +88,7 @@ internal static class StandardSourceBuilder
         var keys = columns.Where(static x => x.Flags.IsKey()).ToList();
 
         var sql = new StringBuilder();
-        sql.Append("UPDATE ").Append(Quote(model.TableName)).Append(" SET ");
+        sql.Append("UPDATE ").Append(Quote(model.Table)).Append(" SET ");
         for (var i = 0; i < settable.Count; i++)
         {
             if (i > 0)
@@ -124,28 +124,28 @@ internal static class StandardSourceBuilder
 
     private static void EmitDelete(SourceBuilder builder, DeleteModel model)
     {
-        var bindParams = SqlEmit.BindParams(model.ValueParams);
+        var conditions = model.Conditions;
 
         var sql = new StringBuilder();
-        sql.Append("DELETE FROM ").Append(Quote(model.TableName));
-        if (bindParams.Count > 0)
+        sql.Append("DELETE FROM ").Append(Quote(model.Table));
+        if (conditions.Count > 0)
         {
             sql.Append(" WHERE ");
-            for (var i = 0; i < bindParams.Count; i++)
+            for (var i = 0; i < conditions.Count; i++)
             {
                 if (i > 0)
                 {
                     sql.Append(" AND ");
                 }
-                sql.Append(Quote(bindParams[i].ColumnName)).Append(" = ").Append(model.BindMarker).Append(bindParams[i].Name);
+                sql.Append(Quote(conditions[i].ColumnName)).Append(" = ").Append(model.BindMarker).Append(conditions[i].Name);
             }
         }
 
         SqlEmit.EmitCommandText(builder, sql.ToString());
 
-        foreach (var parameter in bindParams)
+        foreach (var condition in conditions)
         {
-            SqlEmit.EmitValueParamBinding(builder, parameter, model.BindMarker);
+            SqlEmit.EmitCondition(builder, condition, model.BindMarker);
         }
     }
 
@@ -153,12 +153,12 @@ internal static class StandardSourceBuilder
     {
         if (!model.HasEntityType)
         {
-            SqlEmit.EmitCommandText(builder, "SELECT * FROM " + Quote(model.TableName));
+            SqlEmit.EmitCommandText(builder, "SELECT * FROM " + Quote(model.Table));
             return;
         }
 
         var sql = new StringBuilder();
-        sql.Append("SELECT ").Append(String.Join(", ", model.Columns.Select(x => Quote(x.ColumnName)))).Append(" FROM ").Append(Quote(model.TableName));
+        sql.Append("SELECT ").Append(String.Join(", ", model.Columns.Select(x => Quote(x.ColumnName)))).Append(" FROM ").Append(Quote(model.Table));
 
         // ページング指定があれば SQL と対応する引数の束縛を追加する。
         // Add paging SQL and corresponding argument bindings when requested.
@@ -189,42 +189,48 @@ internal static class StandardSourceBuilder
     {
         if (!model.HasEntityType)
         {
-            SqlEmit.EmitCommandText(builder, "SELECT * FROM " + Quote(model.TableName));
+            SqlEmit.EmitCommandText(builder, "SELECT * FROM " + Quote(model.Table));
             return;
         }
 
-        var bindParams = SqlEmit.BindParams(model.ValueParams);
+        var conditions = model.Conditions;
 
         var sql = new StringBuilder();
-        sql.Append("SELECT ").Append(String.Join(", ", model.Columns.Select(x => Quote(x.ColumnName)))).Append(" FROM ").Append(Quote(model.TableName));
-        if (bindParams.Count > 0)
+        sql.Append("SELECT ").Append(String.Join(", ", model.Columns.Select(x => Quote(x.ColumnName)))).Append(" FROM ").Append(Quote(model.Table));
+        if (conditions.Count > 0)
         {
             sql.Append(" WHERE ");
-            for (var i = 0; i < bindParams.Count; i++)
+            for (var i = 0; i < conditions.Count; i++)
             {
                 if (i > 0)
                 {
                     sql.Append(" AND ");
                 }
-                sql.Append(Quote(bindParams[i].ColumnName)).Append(" = ").Append(model.BindMarker).Append(bindParams[i].Name);
+                sql.Append(Quote(conditions[i].ColumnName)).Append(" = ").Append(model.BindMarker).Append(conditions[i].Name);
             }
         }
 
         SqlEmit.EmitCommandText(builder, sql.ToString());
 
-        foreach (var parameter in bindParams)
+        foreach (var condition in conditions)
         {
-            SqlEmit.EmitValueParamBinding(builder, parameter, model.BindMarker);
+            SqlEmit.EmitCondition(builder, condition, model.BindMarker);
         }
     }
 
     private static string Quote(string identifier) => "\"" + identifier.Replace("\"", "\"\"") + "\"";
+
+    private static string Quote(TableBinding table) => String.IsNullOrEmpty(table.Schema) ? Quote(table.Name) : Quote(table.Schema!) + "." + Quote(table.Name);
 
     private static void AppendPaging(StringBuilder sql, string? limitMarker, string? offsetMarker)
     {
         if (limitMarker is not null)
         {
             sql.Append(" LIMIT ").Append(limitMarker);
+        }
+        else if (offsetMarker is not null)
+        {
+            sql.Append(" LIMIT 9223372036854775807");
         }
         if (offsetMarker is not null)
         {

@@ -100,7 +100,7 @@ The SQL files are **valid SQL as-is** (they run unchanged in your SQL tools); di
 | `/*@ name */dummy` | Bind the method parameter `name`. The literal after the comment is a placeholder for tooling and is replaced at build time |
 | `/*@ Code */dummy` | With no method parameter of that name, bind the `Code` property of the object parameter (the same as `/*@ filter.Code */`) |
 | `/*% if (cond) { */ ... /*% } */` | Dynamic block — the condition is real C# over the method parameters, evaluated at runtime with zero string parsing |
-| `/*@ ids */(...)` | An `IEnumerable<T>` parameter expands to an IN list at runtime (empty lists become `(NULL)`) |
+| `/*@ ids */(...)` | An `IEnumerable<T>` parameter expands to an IN list at runtime (empty lists become `(NULL)`, so `NOT IN` matches no rows) |
 | `/*# expr */dummy` | **Raw substitution** — the value of the C# expression becomes part of the SQL text itself (a sort column, `ASC` / `DESC`, ...), not a bound parameter |
 | `/*+ hint */` | Query hint — emitted into the SQL text verbatim (plain `/* */` and `--` comments are stripped) |
 | `/*!using Ns */`, `/*!helper Type */` | Add `using` / `using static` to the generated file so the `if` conditions can call helpers |
@@ -117,6 +117,8 @@ The conditions can call `IsNull` / `IsNotNull` / `IsEmpty` / `IsNotEmpty` / `Any
 `Smart.Data.Accessor.Scripts.ScriptHelper`, which every generated file imports.
 
 Static SQL (no dynamic blocks) is embedded as a single string literal — no `StringBuilder`, no runtime work.
+
+A quote inside a string literal is written as `''`. The MySQL forms `\'` and `/*!50000 ... */` are not supported.
 
 ### Raw substitution — `/*# expr */`
 
@@ -137,7 +139,7 @@ SELECT Id, Name, Type FROM Data ORDER BY /*# sort */Id
 comment (`Id`) is only a placeholder that keeps the file valid SQL, and is replaced at build time.
 
 * The expression is plain C# over the method parameters — `/*# sort */`, `/*# args.Sort */`,
-  `/*# Resolve(sort) */` — and is appended with `StringBuilder.Append`, so any type works
+  `/*# Resolve(sort) */` — and is appended with the invariant culture, so any type works
   (`string`, `int`, an enum, ...) and `null` appends nothing.
 * **The value is not escaped or quoted — this is string concatenation into SQL.** Never substitute
   unvalidated input. Take a closed set (an enum) and map it to the column name in a `/*!helper */`
@@ -255,7 +257,7 @@ public sealed class EventEntity
 
 CRUD without writing SQL — the builder attributes generate the statement from the entity shape
 (`[Key]`, `[Name]`, `[DatabaseManaged]`, `[Ignore]`), including the properties declared in base classes.
-A `Delete` / `SelectSingle` maps its parameters to the key columns in order; for a composite key,
+A `Delete` / `SelectSingle` takes the entity, or maps its parameters to the key columns in order; for a composite key,
 `[Key(order)]` sets that order. A parameter without its own `[DbType]` / `[AnsiString]` / `[SqlSize]` /
 `[TypeHandler]` uses those of its column when the types match:
 
@@ -285,15 +287,35 @@ public sealed class DataEntity { ... }
 public partial int Insert(DataEntity entity);   // INSERT INTO "Data" ...
 ```
 
+`[Schema]` qualifies the table name. The first one found on the method → the entity class → the accessor class →
+the assembly is used, and `[Schema("")]` removes the outer one:
+
+```csharp
+[DataAccessor]
+[Schema("dbo")]
+public sealed partial class DataEntityAccessor
+{
+    [Insert(typeof(DataEntity))]
+    [Execute]
+    public partial int Insert(DataEntity entity);   // INSERT INTO "dbo"."Data" ...
+
+    [Count(typeof(DataEntity))]
+    [Schema("archive")]
+    [ExecuteScalar]
+    public partial long CountArchive();             // SELECT COUNT(*) FROM "archive"."Data"
+}
+```
+
 Standard (ANSI) builders (`[Insert]` / `[Update]` / `[Delete]` / `[Count]` / `[Select]` /
 `[SelectSingle]` / `[Truncate]`) ship in the core package; `[Limit]` / `[Offset]` parameters give
 paging with the proper dialect per provider. `[Naming(...)]` converts the default table name
 (the entity type name) and the default column names to `snake_case` etc. (`Table =`, a class-level
-`[Name]` and a property `[Name]` still win). Provider packages add dialect features:
+`[Name]` and a property `[Name]` still win). The standard builders quote names with `"`, so use the
+MySQL package on MySQL. Provider packages add dialect features:
 
 | Package | Attributes | Extras |
 | --- | --- | --- |
-| `Usa.Smart.Data.Accessor.Builders.SqlServer` | `SqlInsert`, ... , `SqlMerge` | `OUTPUT` clause, MERGE upsert |
+| `Usa.Smart.Data.Accessor.Builders.SqlServer` | `SqlInsert`, ... , `SqlMerge` | `OUTPUT` clause, MERGE upsert (`HoldLock = true` adds `WITH (HOLDLOCK)` to avoid duplicate-key errors on concurrent calls) |
 | `Usa.Smart.Data.Accessor.Builders.Postgres` | `PgInsert`, ... , `PgUpsert` | `RETURNING` clause, `ON CONFLICT` upsert |
 | `Usa.Smart.Data.Accessor.Builders.MySql` | `MySqlInsert`, ... , `MySqlUpsert`, `MySqlInsertIgnore`, `MySqlReplace` | `ON DUPLICATE KEY UPDATE`, `INSERT IGNORE`, `REPLACE INTO` |
 
@@ -397,6 +419,7 @@ provides the same for [Usa.Smart.Resolver](https://www.nuget.org/packages/Usa.Sm
 | `[DbType(...)]`, `[DbType<TEnum>(...)]`, `[AnsiString]`, `[SqlSize]` | Type/size qualifiers for parameters and entity properties (incl. provider-specific enum types) |
 | `[BindPrefix('@')]` | Override the parameter marker per method/class/assembly |
 | `[Naming(NamingConvention.SnakeCaseLower)]` | Default-name conversion (snake_case / lower / upper) per method/class/assembly when `[Name]` is absent |
+| `[Schema("dbo")]` | Schema of the builder table names per method/entity class/accessor class/assembly |
 | `[Inject]` | Inject a service into the accessor, usable from SQL `if` conditions |
 | `[DataAccessorRegistration]` | Marks a `static partial` `IServiceCollection` extension whose body the generator fills with the accessor registrations (`Namespace` narrows the set) |
 | `[TypeMap]`, `[AccessorProfile]`, `[ExecuteConfig]` | Class/profile-scoped type mapping defaults |

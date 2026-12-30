@@ -600,12 +600,7 @@ internal static class AccessorModelBuilder
             var sawNameDuplicate = false;
             foreach (var parameter in member.Parameters)
             {
-                var nameAttribute = parameter.GetAttributes().FirstOrDefault(x => x.AttributeClass?.ToDisplayString() == NameAttributeName);
-                if ((nameAttribute is null) || (nameAttribute.ConstructorArguments.Length == 0))
-                {
-                    continue;
-                }
-                if ((nameAttribute.ConstructorArguments[0].Value is not string mappedName) || String.IsNullOrEmpty(mappedName))
+                if (GetExplicitName(parameter) is not { } mappedName)
                 {
                     continue;
                 }
@@ -712,6 +707,7 @@ internal static class AccessorModelBuilder
 
                 return new ParameterModel(
                     x.Name,
+                    GetExplicitName(x) ?? x.Name,
                     x.Type.ToDisplayString(SymbolDisplayFormat.FullyQualifiedFormat),
                     isCancellationToken,
                     isDbConnection,
@@ -1029,6 +1025,7 @@ internal static class AccessorModelBuilder
             }
 
             var mapsProcedureReturnValue = (procedureName is not null) &&
+                (methodType.Value is MethodType.Execute or MethodType.ExecuteScalar) &&
                 (shape.Value is ReturnShape.Scalar or ReturnShape.TaskScalar or ReturnShape.ValueTaskScalar);
 
             // Parse inline SQL here while its syntax is available for precise diagnostics.
@@ -2349,6 +2346,14 @@ internal static class AccessorModelBuilder
 
     // POCO 引数が寄与する OUT/InputOutput 束縛(書き戻し先 = {argName}.{property})。
     // The OUT/InputOutput bindings contributed by POCO arguments (writeback target = {argName}.{property}).
+    private static string? GetExplicitName(IParameterSymbol parameter)
+    {
+        var attribute = parameter.GetAttributes().FirstOrDefault(x => x.AttributeClass?.ToDisplayString() == NameAttributeName);
+        return (attribute is { ConstructorArguments.Length: > 0 }) && (attribute.ConstructorArguments[0].Value is string name) && !String.IsNullOrEmpty(name)
+            ? name
+            : null;
+    }
+
     private static IEnumerable<OutputBinding> PocoOutputBindings(IEnumerable<ParameterModel> parameters) =>
         parameters
             .Where(static x => x.PocoProperties is not null)
@@ -2448,8 +2453,7 @@ internal static class AccessorModelBuilder
         {
             var tokenizer = new SqlTokenizer(sql);
             var tokens = tokenizer.Tokenize();
-            var normalized = SqlTokenNormalizer.Normalize(tokens);
-            var builder = new NodeBuilder(normalized);
+            var builder = new NodeBuilder(tokens);
             nodes = builder.Build();
             unknownPragmas = builder.UnknownPragmas;
         }

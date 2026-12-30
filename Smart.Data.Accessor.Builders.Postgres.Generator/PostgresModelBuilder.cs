@@ -18,13 +18,13 @@ internal static class PostgresModelBuilder
     private static readonly (string Attribute, (ParameterPairing Pairing, BuildMethod Build) Target)[] Targets =
     [
         (Ns + "InsertAttribute", (ParameterPairing.ByName, BuildInsert)),
-        (Ns + "UpdateAttribute", (ParameterPairing.None, BuildUpdate)),
+        (Ns + "UpdateAttribute", (ParameterPairing.Entity, BuildUpdate)),
         (Ns + "DeleteAttribute", (ParameterPairing.KeysInOrder, BuildDelete)),
         (Ns + "CountAttribute", (ParameterPairing.None, BuildCount)),
-        (Ns + "SelectAttribute", (ParameterPairing.None, BuildSelect)),
+        (Ns + "SelectAttribute", (ParameterPairing.Paging, BuildSelect)),
         (Ns + "SelectSingleAttribute", (ParameterPairing.KeysInOrder, BuildSelectSingle)),
         (Ns + "TruncateAttribute", (ParameterPairing.None, BuildTruncate)),
-        (Ns + "UpsertAttribute", (ParameterPairing.None, BuildUpsert))
+        (Ns + "UpsertAttribute", (ParameterPairing.Entity, BuildUpsert))
     ];
 
     public static PostgresClassModel Build(GeneratorAttributeSyntaxContext context, CancellationToken cancellation)
@@ -56,7 +56,7 @@ internal static class PostgresModelBuilder
     }
 
     private static PostgresInsertModel BuildInsert(MethodResolution resolution, MatchedMethod matched, List<DiagnosticInfo> diagnostics)
-        => new(resolution.MethodName, resolution.TableName, resolution.ValueParams, resolution.Columns, resolution.EntityParamName, ReadReturningColumns(matched.Attribute)) { BindMarker = matched.BindMarker };
+        => new(resolution.MethodName, resolution.Table, resolution.ValueParams, resolution.Columns, resolution.EntityParamName, ReadReturningColumns(matched.Attribute)) { BindMarker = matched.BindMarker };
 
     private static PostgresUpdateModel BuildUpdate(MethodResolution resolution, MatchedMethod matched, List<DiagnosticInfo> diagnostics)
     {
@@ -68,23 +68,23 @@ internal static class PostgresModelBuilder
         {
             diagnostics.Add(new DiagnosticInfo(BuilderDiagnostics.KeyRequiredForBuilder, matched.Location, resolution.EntityTypeName!, matched.Method.Name));
         }
-        return new(resolution.MethodName, resolution.TableName, resolution.ValueParams, resolution.Columns, resolution.EntityParamName, resolution.HasEntityType, ReadReturningColumns(matched.Attribute)) { BindMarker = matched.BindMarker };
+        return new(resolution.MethodName, resolution.Table, resolution.ValueParams, resolution.Columns, resolution.EntityParamName, resolution.HasEntityType, ReadReturningColumns(matched.Attribute)) { BindMarker = matched.BindMarker };
     }
 
     private static PostgresDeleteModel BuildDelete(MethodResolution resolution, MatchedMethod matched, List<DiagnosticInfo> diagnostics)
     {
         if (resolution.HasEntityType && !resolution.Columns.Any(static x => x.Flags.IsKey()))
         {
-            diagnostics.Add(new DiagnosticInfo(BuilderDiagnostics.NoKeyForBuilder, matched.Location, resolution.EntityTypeName!, matched.Method.Name));
+            diagnostics.Add(new DiagnosticInfo(resolution.EntityParamName is null ? BuilderDiagnostics.NoKeyForBuilder : BuilderDiagnostics.KeyRequiredForBuilder, matched.Location, resolution.EntityTypeName!, matched.Method.Name));
         }
-        return new(resolution.MethodName, resolution.TableName, resolution.ValueParams, ReadReturningColumns(matched.Attribute)) { BindMarker = matched.BindMarker };
+        return new(resolution.MethodName, resolution.Table, resolution.ValueParams, resolution.Conditions, ReadReturningColumns(matched.Attribute)) { BindMarker = matched.BindMarker };
     }
 
     private static PostgresCountModel BuildCount(MethodResolution resolution, MatchedMethod matched, List<DiagnosticInfo> diagnostics)
-        => new(resolution.MethodName, resolution.TableName, resolution.ValueParams) { BindMarker = matched.BindMarker };
+        => new(resolution.MethodName, resolution.Table, resolution.ValueParams) { BindMarker = matched.BindMarker };
 
     private static PostgresTruncateModel BuildTruncate(MethodResolution resolution, MatchedMethod matched, List<DiagnosticInfo> diagnostics)
-        => new(resolution.MethodName, resolution.TableName, resolution.ValueParams) { BindMarker = matched.BindMarker };
+        => new(resolution.MethodName, resolution.Table, resolution.ValueParams) { BindMarker = matched.BindMarker };
 
     private static PostgresSelectModel BuildSelect(MethodResolution resolution, MatchedMethod matched, List<DiagnosticInfo> diagnostics)
     {
@@ -92,7 +92,7 @@ internal static class PostgresModelBuilder
         {
             diagnostics.Add(new DiagnosticInfo(BuilderDiagnostics.SelectColumnsUnresolvable, matched.Location, matched.Method.Name));
         }
-        return new(resolution.MethodName, resolution.TableName, resolution.ValueParams, resolution.Columns, resolution.HasEntityType) { BindMarker = matched.BindMarker };
+        return new(resolution.MethodName, resolution.Table, resolution.ValueParams, resolution.Columns, resolution.HasEntityType) { BindMarker = matched.BindMarker };
     }
 
     private static PostgresSelectSingleModel BuildSelectSingle(MethodResolution resolution, MatchedMethod matched, List<DiagnosticInfo> diagnostics)
@@ -103,9 +103,9 @@ internal static class PostgresModelBuilder
         }
         else if (!resolution.Columns.Any(static x => x.Flags.IsKey()))
         {
-            diagnostics.Add(new DiagnosticInfo(BuilderDiagnostics.NoKeyForBuilder, matched.Location, resolution.EntityTypeName!, matched.Method.Name));
+            diagnostics.Add(new DiagnosticInfo(resolution.EntityParamName is null ? BuilderDiagnostics.NoKeyForBuilder : BuilderDiagnostics.KeyRequiredForBuilder, matched.Location, resolution.EntityTypeName!, matched.Method.Name));
         }
-        return new(resolution.MethodName, resolution.TableName, resolution.ValueParams, resolution.Columns, resolution.HasEntityType) { BindMarker = matched.BindMarker };
+        return new(resolution.MethodName, resolution.Table, resolution.ValueParams, resolution.Conditions, resolution.Columns, resolution.HasEntityType) { BindMarker = matched.BindMarker };
     }
 
     private static PostgresUpsertModel BuildUpsert(MethodResolution resolution, MatchedMethod matched, List<DiagnosticInfo> diagnostics)
@@ -118,7 +118,7 @@ internal static class PostgresModelBuilder
         {
             diagnostics.Add(new DiagnosticInfo(BuilderDiagnostics.KeyRequiredForBuilder, matched.Location, resolution.EntityTypeName!, matched.Method.Name));
         }
-        return new(resolution.MethodName, resolution.TableName, resolution.ValueParams, resolution.Columns, resolution.EntityParamName, resolution.HasEntityType) { BindMarker = matched.BindMarker };
+        return new(resolution.MethodName, resolution.Table, resolution.ValueParams, resolution.Columns, resolution.EntityParamName, resolution.HasEntityType) { BindMarker = matched.BindMarker };
     }
 
     // Postgres 固有：属性の Returning 名前引数(RETURNING 句で返す列。カンマ区切り)を読む。未指定・空白は null。

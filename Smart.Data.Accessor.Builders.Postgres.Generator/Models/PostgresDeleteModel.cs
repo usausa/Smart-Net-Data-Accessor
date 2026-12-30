@@ -8,7 +8,8 @@ using SourceGenerateHelper;
 // DELETE (with RETURNING clause). WHERE = bind parameters (mapped to key columns).
 internal sealed record PostgresDeleteModel(
     string MethodName,
-    string TableName,
+    TableBinding Table,
     EquatableArray<ParameterBinding> ValueParams,
+    EquatableArray<ConditionBinding> Conditions,
     string? ReturningColumns)
-    : PostgresMethodModel(MethodName, TableName, ValueParams);
+    : PostgresMethodModel(MethodName, Table, ValueParams);

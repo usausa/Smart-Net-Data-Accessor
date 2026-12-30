@@ -7,6 +7,6 @@ using SourceGenerateHelper;
 // TRUNCATE TABLE <table>.
 internal sealed record SqlServerTruncateModel(
     string MethodName,
-    string TableName,
+    TableBinding Table,
     EquatableArray<ParameterBinding> ValueParams)
-    : SqlServerMethodModel(MethodName, TableName, ValueParams);
+    : SqlServerMethodModel(MethodName, Table, ValueParams);

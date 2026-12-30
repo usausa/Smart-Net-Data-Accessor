@@ -20,6 +20,10 @@ internal sealed partial class BuilderAccessor
     [Execute]
     public partial int DeleteById(DbConnection con, long id);
 
+    [Delete(typeof(DataEntity), Table = "Data")]
+    [Execute]
+    public partial int Delete(DbConnection con, DataEntity entity);
+
     [Count(typeof(DataEntity), Table = "Data")]
     [ExecuteScalar]
     public partial long CountAll(DbConnection con);

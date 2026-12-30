@@ -8,8 +8,8 @@ using SourceGenerateHelper;
 // INSERT INTO. Entity mode when EntityParamName is set; otherwise parameter mode.
 internal sealed record MySqlInsertModel(
     string MethodName,
-    string TableName,
+    TableBinding Table,
     EquatableArray<ParameterBinding> ValueParams,
     EquatableArray<ColumnBinding> Columns,
     string? EntityParamName)
-    : MySqlMethodModel(MethodName, TableName, ValueParams);
+    : MySqlMethodModel(MethodName, Table, ValueParams);

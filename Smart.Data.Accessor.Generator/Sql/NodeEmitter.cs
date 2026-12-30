@@ -183,7 +183,7 @@ internal static class NodeEmitter
 
                 case RawSqlNode rawSqlNode:
                     hasDynamicSql = true;
-                    sb.Append("__sb.Append(")
+                    sb.Append(CodeExpressionHelper.ExecuteHelper).Append(".AppendRaw(__sb, ")
                         .Append(rawSqlNode.Source)
                         .Append(");\n");
                     break;

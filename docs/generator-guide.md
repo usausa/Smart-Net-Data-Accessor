@@ -255,7 +255,7 @@ internal static class OracleModelBuilder
     private static readonly (string Attribute, (ParameterPairing Pairing, BuildMethod Build) Target)[] Targets =
     [
         (Ns + "InsertAttribute", (ParameterPairing.ByName, BuildInsert)),
-        (Ns + "SelectAttribute", (ParameterPairing.None, BuildSelect)),
+        (Ns + "SelectAttribute", (ParameterPairing.Paging, BuildSelect)),
         // ...
     ];
 
@@ -284,7 +284,9 @@ internal static class OracleModelBuilder
   table row).
 - Each row also names the **`ParameterPairing`** that `MethodResolver` uses to pair value
   parameters with entity columns: `KeysInOrder` (key columns in `[Key(order)]` order, then by
-  name; Delete / SelectSingle), `ByName` (column name, case-insensitive; Insert) or `None`. A
+  name; Delete / SelectSingle), `ByName` (column name, case-insensitive; Insert), `Entity` (only
+  the entity; Update), `Paging` (only `[Limit]` / `[Offset]`; Select) or `None`. A parameter the
+  rule does not use is reported as SDA1015. A
   parameter paired with a key takes the key's column name as its `ColumnName`; a paired parameter
   without its own `[DbType]` / `[AnsiString]` / `[SqlSize]` / `[TypeHandler]` is resolved from the
   column's attributes when the types match (ignoring `Nullable`). Emit `ColumnName` instead of

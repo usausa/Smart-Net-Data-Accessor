@@ -21,6 +21,7 @@ internal enum ParameterRefKind
 
 internal sealed record ParameterModel(
     string Name,
+    string ParamName,
     string TypeFullName,
     bool IsCancellationToken,
     bool IsDbConnection,

@@ -237,7 +237,7 @@ internal static class OracleModelBuilder
     private static readonly (string Attribute, (ParameterPairing Pairing, BuildMethod Build) Target)[] Targets =
     [
         (Ns + "InsertAttribute", (ParameterPairing.ByName, BuildInsert)),
-        (Ns + "SelectAttribute", (ParameterPairing.None, BuildSelect)),
+        (Ns + "SelectAttribute", (ParameterPairing.Paging, BuildSelect)),
         // ...
     ];
 
@@ -263,7 +263,8 @@ internal static class OracleModelBuilder
 - 種別は enum で持たず、**属性名 → Build デリゲートの対応表**で分岐する（種別追加が表 1 行で済む）。
 - 表の各行は、`MethodResolver` が値パラメータとエンティティの列を組にする規則 **`ParameterPairing`** も
   持つ。`KeysInOrder`（キー列を `[Key(order)]` の順に、その後ろは名前で。Delete・SelectSingle）、
-  `ByName`（列名で、大小を区別しない。Insert）、`None` のどれか。キーと組になった引数の `ColumnName` は
+  `ByName`（列名で、大小を区別しない。Insert）、`Entity`（エンティティだけ。Update）、`Paging`（`[Limit]`・
+  `[Offset]` だけ。Select）、`None` のどれか。規則が使わない引数は SDA1015 で報告する。キーと組になった引数の `ColumnName` は
   キー列の名前になる。組になった引数に `[DbType]`・`[AnsiString]`・`[SqlSize]`・`[TypeHandler]` が無く、
   型が同じ（`Nullable` は見ない）なら、列の属性で解決する。SourceBuilder では組み直さず `ColumnName` を使う。
 

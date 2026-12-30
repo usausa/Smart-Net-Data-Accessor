@@ -1,13 +1,14 @@
 namespace Smart.Data.Accessor.Helpers;
 
 using System.Collections;
+using System.Collections.ObjectModel;
 using System.Data;
 using System.Data.Common;
 using System.Diagnostics.CodeAnalysis;
 using System.Runtime.CompilerServices;
 
 #pragma warning disable CA1010
-public sealed class WrappedReader : DbDataReader
+public sealed class WrappedReader : DbDataReader, IDbColumnSchemaGenerator
 {
     private readonly DbCommand command;
     private readonly DbDataReader reader;
@@ -146,8 +147,7 @@ public sealed class WrappedReader : DbDataReader
 
     public override IEnumerator GetEnumerator() => ((IEnumerable)reader).GetEnumerator();
 
-    [UnconditionalSuppressMessage("Trimming", "IL2046", Justification = "GetFieldType forwards to DbDataReader; trim safety matches the inner reader.")]
-    [UnconditionalSuppressMessage("Trimming", "IL2093", Justification = "DbDataReader.GetFieldType does not have DynamicallyAccessedMembers; mismatch is intentional.")]
+    [return: DynamicallyAccessedMembers(DynamicallyAccessedMemberTypes.PublicFields | DynamicallyAccessedMemberTypes.PublicProperties)]
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
     public override Type GetFieldType(int ordinal) => reader.GetFieldType(ordinal);
 
@@ -172,8 +172,24 @@ public sealed class WrappedReader : DbDataReader
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
     public override int GetOrdinal(string name) => reader.GetOrdinal(name);
 
+    [return: DynamicallyAccessedMembers(DynamicallyAccessedMemberTypes.PublicFields | DynamicallyAccessedMemberTypes.PublicProperties)]
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    public override Type GetProviderSpecificFieldType(int ordinal) => reader.GetProviderSpecificFieldType(ordinal);
+
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    public override object GetProviderSpecificValue(int ordinal) => reader.GetProviderSpecificValue(ordinal);
+
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    public override int GetProviderSpecificValues(object[] values) => reader.GetProviderSpecificValues(values);
+
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    public override Stream GetStream(int ordinal) => reader.GetStream(ordinal);
+
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
     public override string GetString(int ordinal) => reader.GetString(ordinal);
+
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    public override TextReader GetTextReader(int ordinal) => reader.GetTextReader(ordinal);
 
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
     public override object GetValue(int ordinal) => reader.GetValue(ordinal);
@@ -202,12 +218,21 @@ public sealed class WrappedReader : DbDataReader
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
     public override Task<T> GetFieldValueAsync<T>(int ordinal, CancellationToken cancellationToken) => reader.GetFieldValueAsync<T>(ordinal, cancellationToken);
 
-    [UnconditionalSuppressMessage("Trimming", "IL2046", Justification = "GetFieldValue forwards to DbDataReader; trim safety matches the inner reader.")]
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
     public override T GetFieldValue<T>(int ordinal) => reader.GetFieldValue<T>(ordinal);
 
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
     public override DataTable? GetSchemaTable() => reader.GetSchemaTable();
+
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    public override Task<DataTable?> GetSchemaTableAsync(CancellationToken cancellationToken = default) => reader.GetSchemaTableAsync(cancellationToken);
+
+    public ReadOnlyCollection<DbColumn> GetColumnSchema() => reader.GetColumnSchema();
+
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    public override Task<ReadOnlyCollection<DbColumn>> GetColumnSchemaAsync(CancellationToken cancellationToken = default) => reader.GetColumnSchemaAsync(cancellationToken);
+
+    protected override DbDataReader GetDbDataReader(int ordinal) => reader.GetData(ordinal);
 
     public override void Close() => reader.Close();
 

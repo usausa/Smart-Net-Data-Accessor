@@ -18,13 +18,13 @@ internal static class SqlServerModelBuilder
     private static readonly (string Attribute, (ParameterPairing Pairing, BuildMethod Build) Target)[] Targets =
     [
         (Ns + "InsertAttribute", (ParameterPairing.ByName, BuildInsert)),
-        (Ns + "UpdateAttribute", (ParameterPairing.None, BuildUpdate)),
+        (Ns + "UpdateAttribute", (ParameterPairing.Entity, BuildUpdate)),
         (Ns + "DeleteAttribute", (ParameterPairing.KeysInOrder, BuildDelete)),
         (Ns + "CountAttribute", (ParameterPairing.None, BuildCount)),
-        (Ns + "SelectAttribute", (ParameterPairing.None, BuildSelect)),
+        (Ns + "SelectAttribute", (ParameterPairing.Paging, BuildSelect)),
         (Ns + "SelectSingleAttribute", (ParameterPairing.KeysInOrder, BuildSelectSingle)),
         (Ns + "TruncateAttribute", (ParameterPairing.None, BuildTruncate)),
-        (Ns + "MergeAttribute", (ParameterPairing.None, BuildMerge))
+        (Ns + "MergeAttribute", (ParameterPairing.Entity, BuildMerge))
     ];
 
     public static SqlServerClassModel Build(GeneratorAttributeSyntaxContext context, CancellationToken cancellation)
@@ -56,7 +56,7 @@ internal static class SqlServerModelBuilder
     }
 
     private static SqlServerInsertModel BuildInsert(MethodResolution resolution, MatchedMethod matched, List<DiagnosticInfo> diagnostics)
-        => new(resolution.MethodName, resolution.TableName, resolution.ValueParams, resolution.Columns, resolution.EntityParamName, ReadOutputColumns(matched.Attribute)) { BindMarker = matched.BindMarker };
+        => new(resolution.MethodName, resolution.Table, resolution.ValueParams, resolution.Columns, resolution.EntityParamName, ReadOutputColumns(matched.Attribute)) { BindMarker = matched.BindMarker };
 
     private static SqlServerUpdateModel BuildUpdate(MethodResolution resolution, MatchedMethod matched, List<DiagnosticInfo> diagnostics)
     {
@@ -68,23 +68,23 @@ internal static class SqlServerModelBuilder
         {
             diagnostics.Add(new DiagnosticInfo(BuilderDiagnostics.KeyRequiredForBuilder, matched.Location, resolution.EntityTypeName!, matched.Method.Name));
         }
-        return new(resolution.MethodName, resolution.TableName, resolution.ValueParams, resolution.Columns, resolution.EntityParamName, resolution.HasEntityType, ReadOutputColumns(matched.Attribute)) { BindMarker = matched.BindMarker };
+        return new(resolution.MethodName, resolution.Table, resolution.ValueParams, resolution.Columns, resolution.EntityParamName, resolution.HasEntityType, ReadOutputColumns(matched.Attribute)) { BindMarker = matched.BindMarker };
     }
 
     private static SqlServerDeleteModel BuildDelete(MethodResolution resolution, MatchedMethod matched, List<DiagnosticInfo> diagnostics)
     {
         if (resolution.HasEntityType && !resolution.Columns.Any(static x => x.Flags.IsKey()))
         {
-            diagnostics.Add(new DiagnosticInfo(BuilderDiagnostics.NoKeyForBuilder, matched.Location, resolution.EntityTypeName!, matched.Method.Name));
+            diagnostics.Add(new DiagnosticInfo(resolution.EntityParamName is null ? BuilderDiagnostics.NoKeyForBuilder : BuilderDiagnostics.KeyRequiredForBuilder, matched.Location, resolution.EntityTypeName!, matched.Method.Name));
         }
-        return new(resolution.MethodName, resolution.TableName, resolution.ValueParams, ReadOutputColumns(matched.Attribute)) { BindMarker = matched.BindMarker };
+        return new(resolution.MethodName, resolution.Table, resolution.ValueParams, resolution.Conditions, ReadOutputColumns(matched.Attribute)) { BindMarker = matched.BindMarker };
     }
 
     private static SqlServerCountModel BuildCount(MethodResolution resolution, MatchedMethod matched, List<DiagnosticInfo> diagnostics)
-        => new(resolution.MethodName, resolution.TableName, resolution.ValueParams) { BindMarker = matched.BindMarker };
+        => new(resolution.MethodName, resolution.Table, resolution.ValueParams) { BindMarker = matched.BindMarker };
 
     private static SqlServerTruncateModel BuildTruncate(MethodResolution resolution, MatchedMethod matched, List<DiagnosticInfo> diagnostics)
-        => new(resolution.MethodName, resolution.TableName, resolution.ValueParams) { BindMarker = matched.BindMarker };
+        => new(resolution.MethodName, resolution.Table, resolution.ValueParams) { BindMarker = matched.BindMarker };
 
     private static SqlServerSelectModel BuildSelect(MethodResolution resolution, MatchedMethod matched, List<DiagnosticInfo> diagnostics)
     {
@@ -92,7 +92,7 @@ internal static class SqlServerModelBuilder
         {
             diagnostics.Add(new DiagnosticInfo(BuilderDiagnostics.SelectColumnsUnresolvable, matched.Location, matched.Method.Name));
         }
-        return new(resolution.MethodName, resolution.TableName, resolution.ValueParams, resolution.Columns, resolution.HasEntityType) { BindMarker = matched.BindMarker };
+        return new(resolution.MethodName, resolution.Table, resolution.ValueParams, resolution.Columns, resolution.HasEntityType) { BindMarker = matched.BindMarker };
     }
 
     private static SqlServerSelectSingleModel BuildSelectSingle(MethodResolution resolution, MatchedMethod matched, List<DiagnosticInfo> diagnostics)
@@ -103,9 +103,9 @@ internal static class SqlServerModelBuilder
         }
         else if (!resolution.Columns.Any(static x => x.Flags.IsKey()))
         {
-            diagnostics.Add(new DiagnosticInfo(BuilderDiagnostics.NoKeyForBuilder, matched.Location, resolution.EntityTypeName!, matched.Method.Name));
+            diagnostics.Add(new DiagnosticInfo(resolution.EntityParamName is null ? BuilderDiagnostics.NoKeyForBuilder : BuilderDiagnostics.KeyRequiredForBuilder, matched.Location, resolution.EntityTypeName!, matched.Method.Name));
         }
-        return new(resolution.MethodName, resolution.TableName, resolution.ValueParams, resolution.Columns, resolution.HasEntityType) { BindMarker = matched.BindMarker };
+        return new(resolution.MethodName, resolution.Table, resolution.ValueParams, resolution.Conditions, resolution.Columns, resolution.HasEntityType) { BindMarker = matched.BindMarker };
     }
 
     private static SqlServerMergeModel BuildMerge(MethodResolution resolution, MatchedMethod matched, List<DiagnosticInfo> diagnostics)
@@ -118,8 +118,11 @@ internal static class SqlServerModelBuilder
         {
             diagnostics.Add(new DiagnosticInfo(BuilderDiagnostics.KeyRequiredForBuilder, matched.Location, resolution.EntityTypeName!, matched.Method.Name));
         }
-        return new(resolution.MethodName, resolution.TableName, resolution.ValueParams, resolution.Columns, resolution.EntityParamName, resolution.HasEntityType) { BindMarker = matched.BindMarker };
+        return new(resolution.MethodName, resolution.Table, resolution.ValueParams, resolution.Columns, resolution.EntityParamName, resolution.HasEntityType, ReadHoldLock(matched.Attribute)) { BindMarker = matched.BindMarker };
     }
+
+    private static bool ReadHoldLock(AttributeData attribute) =>
+        attribute.NamedArguments.Any(static x => (x.Key == "HoldLock") && (x.Value.Value is true));
 
     // SqlServer 固有：属性の Output 名前引数(OUTPUT 句で返す列。カンマ区切り)を読む。未指定・空白は null。
     // SqlServer-specific: read the attribute's Output named argument (columns for the OUTPUT clause, comma-separated). Null when absent/blank.

@@ -45,6 +45,11 @@ internal static class SqlEmit
             .Append(CodeExpressionHelper.InParameter("__cmd", CodeExpressionHelper.StringLiteral(marker + parameter.Name), CSharpIdentifier.Escape(parameter.Name), parameter.Binding))
             .Append(";").NewLine();
 
+    public static void EmitCondition(SourceBuilder builder, ConditionBinding condition, char marker)
+        => builder.Indent()
+            .Append(CodeExpressionHelper.InParameter("__cmd", CodeExpressionHelper.StringLiteral(marker + condition.Name), condition.ValueExpression, condition.Binding))
+            .Append(";").NewLine();
+
     public static string MemberAccess(string parameterName, string propertyName) =>
         CSharpIdentifier.Escape(parameterName) + "." + CSharpIdentifier.Escape(propertyName);
 }

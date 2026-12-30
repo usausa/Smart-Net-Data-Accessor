@@ -7,6 +7,6 @@ using SourceGenerateHelper;
 // SELECT COUNT(*) FROM <table>.
 internal sealed record MySqlCountModel(
     string MethodName,
-    string TableName,
+    TableBinding Table,
     EquatableArray<ParameterBinding> ValueParams)
-    : MySqlMethodModel(MethodName, TableName, ValueParams);
+    : MySqlMethodModel(MethodName, Table, ValueParams);

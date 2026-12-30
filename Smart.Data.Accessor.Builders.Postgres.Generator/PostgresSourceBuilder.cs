@@ -27,10 +27,10 @@ internal static class PostgresSourceBuilder
                 EmitDelete(builder, model);
                 break;
             case PostgresCountModel model:
-                SqlEmit.EmitCommandText(builder, "SELECT COUNT(*) FROM " + Quote(model.TableName));
+                SqlEmit.EmitCommandText(builder, "SELECT COUNT(*) FROM " + Quote(model.Table));
                 break;
             case PostgresTruncateModel model:
-                SqlEmit.EmitCommandText(builder, "TRUNCATE TABLE " + Quote(model.TableName));
+                SqlEmit.EmitCommandText(builder, "TRUNCATE TABLE " + Quote(model.Table));
                 break;
             case PostgresSelectModel model:
                 EmitSelect(builder, model);
@@ -55,7 +55,7 @@ internal static class PostgresSourceBuilder
             var columns = model.Columns.Where(static x => !x.Flags.IsDatabaseManaged()).ToList();
             var columnSql = String.Join(", ", columns.Select(x => Quote(x.ColumnName)));
             var valueSql = String.Join(", ", columns.Select(x => model.BindMarker + x.PropertyName));
-            SqlEmit.EmitCommandText(builder, $"INSERT INTO {Quote(model.TableName)} ({columnSql}) VALUES ({valueSql}){ReturningClause(model.ReturningColumns)}");
+            SqlEmit.EmitCommandText(builder, $"INSERT INTO {Quote(model.Table)} ({columnSql}) VALUES ({valueSql}){ReturningClause(model.ReturningColumns)}");
             foreach (var column in columns)
             {
                 SqlEmit.EmitColumnParameter(builder, model.BindMarker + column.PropertyName, SqlEmit.MemberAccess(model.EntityParamName, column.PropertyName), column);
@@ -66,7 +66,7 @@ internal static class PostgresSourceBuilder
             var bindParams = SqlEmit.BindParams(model.ValueParams);
             var columnSql = String.Join(", ", bindParams.Select(x => Quote(x.ColumnName)));
             var valueSql = String.Join(", ", bindParams.Select(x => model.BindMarker + x.Name));
-            SqlEmit.EmitCommandText(builder, $"INSERT INTO {Quote(model.TableName)} ({columnSql}) VALUES ({valueSql}){ReturningClause(model.ReturningColumns)}");
+            SqlEmit.EmitCommandText(builder, $"INSERT INTO {Quote(model.Table)} ({columnSql}) VALUES ({valueSql}){ReturningClause(model.ReturningColumns)}");
             foreach (var parameter in bindParams)
             {
                 SqlEmit.EmitValueParamBinding(builder, parameter, model.BindMarker);
@@ -80,7 +80,7 @@ internal static class PostgresSourceBuilder
     {
         if (!model.HasEntityType || (model.EntityParamName is null))
         {
-            SqlEmit.EmitCommandText(builder, "UPDATE " + Quote(model.TableName) + " SET ");
+            SqlEmit.EmitCommandText(builder, "UPDATE " + Quote(model.Table) + " SET ");
             return;
         }
 
@@ -89,7 +89,7 @@ internal static class PostgresSourceBuilder
         var keys = columns.Where(static x => x.Flags.IsKey()).ToList();
 
         var sql = new StringBuilder();
-        sql.Append("UPDATE ").Append(Quote(model.TableName)).Append(" SET ");
+        sql.Append("UPDATE ").Append(Quote(model.Table)).Append(" SET ");
         for (var i = 0; i < settable.Count; i++)
         {
             if (i > 0)
@@ -129,20 +129,20 @@ internal static class PostgresSourceBuilder
     // Build a DELETE (with RETURNING). WHERE = bind parameters (mapped to the key columns in order).
     private static void EmitDelete(SourceBuilder builder, PostgresDeleteModel model)
     {
-        var bindParams = SqlEmit.BindParams(model.ValueParams);
+        var conditions = model.Conditions;
 
         var sql = new StringBuilder();
-        sql.Append("DELETE FROM ").Append(Quote(model.TableName));
-        if (bindParams.Count > 0)
+        sql.Append("DELETE FROM ").Append(Quote(model.Table));
+        if (conditions.Count > 0)
         {
             sql.Append(" WHERE ");
-            for (var i = 0; i < bindParams.Count; i++)
+            for (var i = 0; i < conditions.Count; i++)
             {
                 if (i > 0)
                 {
                     sql.Append(" AND ");
                 }
-                sql.Append(Quote(bindParams[i].ColumnName)).Append(" = ").Append(model.BindMarker).Append(bindParams[i].Name);
+                sql.Append(Quote(conditions[i].ColumnName)).Append(" = ").Append(model.BindMarker).Append(conditions[i].Name);
             }
         }
 
@@ -150,9 +150,9 @@ internal static class PostgresSourceBuilder
 
         SqlEmit.EmitCommandText(builder, sql.ToString());
 
-        foreach (var parameter in bindParams)
+        foreach (var condition in conditions)
         {
-            SqlEmit.EmitValueParamBinding(builder, parameter, model.BindMarker);
+            SqlEmit.EmitCondition(builder, condition, model.BindMarker);
         }
     }
 
@@ -162,12 +162,12 @@ internal static class PostgresSourceBuilder
     {
         if (!model.HasEntityType)
         {
-            SqlEmit.EmitCommandText(builder, "SELECT * FROM " + Quote(model.TableName));
+            SqlEmit.EmitCommandText(builder, "SELECT * FROM " + Quote(model.Table));
             return;
         }
 
         var sql = new StringBuilder();
-        sql.Append("SELECT ").Append(String.Join(", ", model.Columns.Select(x => Quote(x.ColumnName)))).Append(" FROM ").Append(Quote(model.TableName));
+        sql.Append("SELECT ").Append(String.Join(", ", model.Columns.Select(x => Quote(x.ColumnName)))).Append(" FROM ").Append(Quote(model.Table));
 
         var valueParams = model.ValueParams;
         var limitParam = valueParams.FirstOrDefault(static x => x.Flags.IsLimit());
@@ -198,32 +198,32 @@ internal static class PostgresSourceBuilder
     {
         if (!model.HasEntityType)
         {
-            SqlEmit.EmitCommandText(builder, "SELECT * FROM " + Quote(model.TableName));
+            SqlEmit.EmitCommandText(builder, "SELECT * FROM " + Quote(model.Table));
             return;
         }
 
-        var bindParams = SqlEmit.BindParams(model.ValueParams);
+        var conditions = model.Conditions;
 
         var sql = new StringBuilder();
-        sql.Append("SELECT ").Append(String.Join(", ", model.Columns.Select(x => Quote(x.ColumnName)))).Append(" FROM ").Append(Quote(model.TableName));
-        if (bindParams.Count > 0)
+        sql.Append("SELECT ").Append(String.Join(", ", model.Columns.Select(x => Quote(x.ColumnName)))).Append(" FROM ").Append(Quote(model.Table));
+        if (conditions.Count > 0)
         {
             sql.Append(" WHERE ");
-            for (var i = 0; i < bindParams.Count; i++)
+            for (var i = 0; i < conditions.Count; i++)
             {
                 if (i > 0)
                 {
                     sql.Append(" AND ");
                 }
-                sql.Append(Quote(bindParams[i].ColumnName)).Append(" = ").Append(model.BindMarker).Append(bindParams[i].Name);
+                sql.Append(Quote(conditions[i].ColumnName)).Append(" = ").Append(model.BindMarker).Append(conditions[i].Name);
             }
         }
 
         SqlEmit.EmitCommandText(builder, sql.ToString());
 
-        foreach (var parameter in bindParams)
+        foreach (var condition in conditions)
         {
-            SqlEmit.EmitValueParamBinding(builder, parameter, model.BindMarker);
+            SqlEmit.EmitCondition(builder, condition, model.BindMarker);
         }
     }
 
@@ -245,7 +245,7 @@ internal static class PostgresSourceBuilder
         var conflictSql = String.Join(", ", keys.Select(x => Quote(x.ColumnName)));
 
         var sql = new StringBuilder();
-        sql.Append("INSERT INTO ").Append(Quote(model.TableName)).Append(" (").Append(columnSql).Append(") VALUES (").Append(valueSql).Append(") ON CONFLICT (").Append(conflictSql).Append(')');
+        sql.Append("INSERT INTO ").Append(Quote(model.Table)).Append(" (").Append(columnSql).Append(") VALUES (").Append(valueSql).Append(") ON CONFLICT (").Append(conflictSql).Append(')');
         if (updates.Count > 0)
         {
             sql.Append(" DO UPDATE SET ");
@@ -292,6 +292,8 @@ internal static class PostgresSourceBuilder
     // 識別子を二重引用符でクォートする(" は "" にエスケープ)。
     // Quote an identifier with double quotes (escaping " as "").
     private static string Quote(string identifier) => "\"" + identifier.Replace("\"", "\"\"") + "\"";
+
+    private static string Quote(TableBinding table) => String.IsNullOrEmpty(table.Schema) ? Quote(table.Name) : Quote(table.Schema!) + "." + Quote(table.Name);
 
     // LIMIT/OFFSET ページングを付加する(両者は独立)。
     // Append LIMIT/OFFSET paging (the two are independent).

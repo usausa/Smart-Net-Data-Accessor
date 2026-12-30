@@ -35,8 +35,7 @@ public sealed class SqlTokenizer
         return Normalize(tokens);
     }
 
-    // ReSharper disable once MemberCanBePrivate.Global
-    public static IReadOnlyList<Token> Normalize(IReadOnlyList<Token> source)
+    private static List<Token> Normalize(List<Token> source)
     {
         // SQL の前後と括弧周辺の余分な空白を除き、ディレクティブ間の空白も正規化する。
         // Remove excess whitespace at SQL boundaries and around parentheses, including between directives.
@@ -84,7 +83,7 @@ public sealed class SqlTokenizer
 
         return list;
 
-        static bool TryFindLastTokenTypeWithoutComment(IReadOnlyList<Token> source, out TokenType tokenType)
+        static bool TryFindLastTokenTypeWithoutComment(List<Token> source, out TokenType tokenType)
         {
             for (var i = source.Count - 1; i >= 0; i--)
             {

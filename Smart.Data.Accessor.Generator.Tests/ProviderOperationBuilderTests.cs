@@ -16,6 +16,52 @@ public sealed class ProviderOperationBuilderTests
         Assert.Contains(literal, generatedText, StringComparison.Ordinal);
     }
 
+    [Theory]
+    [InlineData("", "\"{0}\"")]
+    [InlineData("Sql", "[{0}]")]
+    [InlineData("MySql", "`{0}`")]
+    [InlineData("Pg", "\"{0}\"")]
+    public void ParameterUsesEntityColumnNameUnlessNamed(string attributePrefix, string quote)
+    {
+        var source = $$"""
+            using Smart.Data.Accessor.Attributes;
+
+            internal sealed class Entity
+            {
+                [Key]
+                public int Id { get; set; }
+
+                public int Type { get; set; }
+
+                [Name("USER_NAME")]
+                public string Name { get; set; } = string.Empty;
+            }
+
+            [DataAccessor]
+            internal sealed partial class Accessor
+            {
+                [{{attributePrefix}}Insert(typeof(Entity), Table = "Data")]
+                [Execute]
+                public partial int Insert(int id, int type, [Name("user_name")] string name, int other);
+
+                [{{attributePrefix}}Delete(typeof(Entity), Table = "Data")]
+                [Execute]
+                public partial int Delete(int key, int type, string user_name);
+
+                [{{attributePrefix}}SelectSingle(typeof(Entity), Table = "Data")]
+                [QueryFirstOrDefault]
+                public partial Entity? Find(int key, int type);
+            }
+            """;
+        var text = GeneratorTestHelper.Run(source).AllGeneratedText;
+
+        AssertCommandText(text, $"INSERT INTO {Q("Data")} ({Q("Id")}, {Q("Type")}, {Q("user_name")}, {Q("other")}) VALUES (@id, @type, @name, @other)");
+        AssertCommandText(text, $"DELETE FROM {Q("Data")} WHERE {Q("Id")} = @key AND {Q("Type")} = @type AND {Q("USER_NAME")} = @user_name");
+        AssertCommandText(text, $"SELECT {Q("Id")}, {Q("Type")}, {Q("USER_NAME")} FROM {Q("Data")} WHERE {Q("Id")} = @key AND {Q("Type")} = @type");
+
+        string Q(string name) => quote.Replace("{0}", name, StringComparison.Ordinal);
+    }
+
     // === C1: standard operations × 3 providers ===
 
     [Theory]
@@ -97,6 +143,93 @@ public sealed class ProviderOperationBuilderTests
             }
             """;
         AssertCommandText(GeneratorTestHelper.Run(source).AllGeneratedText, expected);
+    }
+
+    [Theory]
+    [InlineData("", "DELETE FROM \"Data\" WHERE \"site_id\" = @SiteId AND \"Id\" = @Id")]
+    [InlineData("Sql", "DELETE FROM [Data] WHERE [site_id] = @SiteId AND [Id] = @Id")]
+    [InlineData("MySql", "DELETE FROM `Data` WHERE `site_id` = @SiteId AND `Id` = @Id")]
+    [InlineData("Pg", "DELETE FROM \"Data\" WHERE \"site_id\" = @SiteId AND \"Id\" = @Id")]
+    public void DeleteByEntityUsesKeyColumns(string attributePrefix, string expected)
+    {
+        var text = GeneratorTestHelper.Run(CreateEntityKeySource($"""
+            [{attributePrefix}Delete(typeof(Entity), Table = "Data")]
+            [Execute]
+            public partial int Run(Entity @event);
+            """)).AllGeneratedText;
+
+        AssertCommandText(text, expected);
+        AssertKeyParameters(text);
+    }
+
+    [Theory]
+    [InlineData("", "SELECT \"site_id\", \"Name\", \"Id\" FROM \"Data\" WHERE \"site_id\" = @SiteId AND \"Id\" = @Id")]
+    [InlineData("Sql", "SELECT [site_id], [Name], [Id] FROM [Data] WHERE [site_id] = @SiteId AND [Id] = @Id")]
+    [InlineData("MySql", "SELECT `site_id`, `Name`, `Id` FROM `Data` WHERE `site_id` = @SiteId AND `Id` = @Id")]
+    [InlineData("Pg", "SELECT \"site_id\", \"Name\", \"Id\" FROM \"Data\" WHERE \"site_id\" = @SiteId AND \"Id\" = @Id")]
+    public void SelectSingleByEntityUsesKeyColumns(string attributePrefix, string expected)
+    {
+        var text = GeneratorTestHelper.Run(CreateEntityKeySource($"""
+            [{attributePrefix}SelectSingle(typeof(Entity), Table = "Data")]
+            [QueryFirstOrDefault]
+            public partial Entity? Run(Entity @event);
+            """)).AllGeneratedText;
+
+        AssertCommandText(text, expected);
+        AssertKeyParameters(text);
+    }
+
+    [Fact]
+    public void DeleteIgnoresPagingParameter()
+    {
+        var text = GeneratorTestHelper.Run(CreateEntityKeySource("""
+            [Delete(typeof(Entity), Table = "Data")]
+            [Execute]
+            public partial int Run(DateTime siteId, int id, [Limit] int limit);
+            """)).AllGeneratedText;
+
+        AssertCommandText(text, "DELETE FROM \"Data\" WHERE \"site_id\" = @siteId AND \"Id\" = @id");
+    }
+
+    private static string CreateEntityKeySource(string method) =>
+        $$"""
+        #nullable enable
+        using System;
+        using Smart.Data.Accessor.Attributes;
+        using Smart.Data.Accessor.Converters;
+
+        internal sealed class TicksConverter : IValueConverter<long, DateTime>
+        {
+            public static DateTime FromDb(long value) => new(value);
+            public static long ToDb(DateTime value) => value.Ticks;
+        }
+
+        internal sealed class Entity
+        {
+            [Key(2)]
+            [DatabaseManaged]
+            public int Id { get; set; }
+
+            public string Name { get; set; } = string.Empty;
+
+            [Key(1)]
+            [Name("site_id")]
+            [TypeHandler(typeof(TicksConverter))]
+            public DateTime SiteId { get; set; }
+        }
+
+        [DataAccessor]
+        internal sealed partial class Accessor
+        {
+            {{method}}
+        }
+        """;
+
+    private static void AssertKeyParameters(string text)
+    {
+        Assert.Contains("AddInParameter<global::TicksConverter, long, global::System.DateTime>(__cmd, \"@SiteId\", @event.SiteId", text, StringComparison.Ordinal);
+        Assert.Contains("AddInParameter(__cmd, \"@Id\", @event.Id", text, StringComparison.Ordinal);
+        Assert.DoesNotContain("@Name", text, StringComparison.Ordinal);
     }
 
     [Theory]

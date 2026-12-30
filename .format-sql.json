@@ -1,35 +1,37 @@
 {
   "$schema": "https://raw.githubusercontent.com/usausa/vsext-format-sql/main/schemas/format-sql.schema.json",
-
-  // Common
   "indentSize": 4,
   "maxLineLength": 160,
-
-  // Clauses
-  "clauseBodyPosition": "nextLine",
-  "limitValuePosition": "nextLine",
-
-  // Joins
-  "breakJoinConditions": "always",
-  "joinOnPosition": "trailing",
-
-  // Subqueries, CASE and parentheses
-  "breakSubqueries": "ifWritten",
-  "derivedTableClosePosition": "inner",
-  "breakCase": "ifWritten",
-  "breakParentheses": "ifWritten",
-  "functionClosePosition": "sameLine",
-  "parenthesisContentPosition": "sameLine",
-  "parenthesisClosePosition": "sameLine",
-  "alignParenthesisContent": true,
-
-  // INSERT
-  "maxInsertLineLength": 80,
-  "breakInsertStatements": "ifLong",
-  "breakInsertLists": "always",
-  "breakInsertMultiRowColumns": "never",
-  "insertMultiRowColumnsPosition": "nextLine",
-
-  // Tables
-  "alignColumnDefinitions": true
+  "clauses": {
+    "bodyPosition": "nextLine",
+    "limitValuePosition": "nextLine"
+  },
+  "parentheses": {
+    "break": "ifWritten",
+    "functionArgumentsClosePosition": "ifWritten",
+    "conditionContentPosition": "ifWritten",
+    "conditionClosePosition": "ifWritten",
+    "alignConditionContent": true
+  },
+  "caseExpressions": {
+    "break": "ifWritten"
+  },
+  "joins": {
+    "breakBeforeCondition": "always",
+    "onPosition": "trailing"
+  },
+  "subqueries": {
+    "break": "ifWritten",
+    "derivedTableClosePosition": "inner"
+  },
+  "insert": {
+    "maxLineLength": 80,
+    "breakSingleLineValuesStatements": "ifLong",
+    "breakLists": "always",
+    "breakMultiRowColumns": "never",
+    "multiRowColumnsPosition": "nextLine"
+  },
+  "createTable": {
+    "alignColumnDefinitions": true
+  }
 }

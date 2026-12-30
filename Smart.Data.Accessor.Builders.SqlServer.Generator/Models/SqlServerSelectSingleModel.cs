@@ -8,8 +8,9 @@ using SourceGenerateHelper;
 // SELECT <columns> FROM <table> WHERE <bind parameters mapped to the [Key] columns>. Entity required.
 internal sealed record SqlServerSelectSingleModel(
     string MethodName,
-    string TableName,
+    TableBinding Table,
     EquatableArray<ParameterBinding> ValueParams,
+    EquatableArray<ConditionBinding> Conditions,
     EquatableArray<ColumnBinding> Columns,
     bool HasEntityType)
-    : SqlServerMethodModel(MethodName, TableName, ValueParams);
+    : SqlServerMethodModel(MethodName, Table, ValueParams);

@@ -8,10 +8,10 @@ using SourceGenerateHelper;
 // UPDATE (with RETURNING clause). SET = non-key, non-[DatabaseManaged] columns; WHERE = [Key] columns. Entity mode only.
 internal sealed record PostgresUpdateModel(
     string MethodName,
-    string TableName,
+    TableBinding Table,
     EquatableArray<ParameterBinding> ValueParams,
     EquatableArray<ColumnBinding> Columns,
     string? EntityParamName,
     bool HasEntityType,
     string? ReturningColumns)
-    : PostgresMethodModel(MethodName, TableName, ValueParams);
+    : PostgresMethodModel(MethodName, Table, ValueParams);

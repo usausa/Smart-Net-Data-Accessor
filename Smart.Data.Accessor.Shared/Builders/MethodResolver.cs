@@ -46,6 +46,10 @@ internal static class MethodResolver
             return null;
         }
 
+        var schema = SchemaAttributeHelper.Resolve(method.GetAttributes()) ??
+            (entityType is null ? null : SchemaAttributeHelper.Resolve(entityType.GetAttributes())) ??
+            scan.ClassSchema ??
+            scan.AssemblySchema;
         var scope = new ValueBindingScope(method, scan.Container, scan.Profile, scan.TypeMaps);
 
         // 接続やキャンセル用の引数を除き、値パラメータとエンティティ列の束縛を構築する。
@@ -65,14 +69,14 @@ internal static class MethodResolver
         var entityColumns = entityType is null
             ? []
             : ReadEntityColumns(entityType, naming);
+        var returnsEntity = (entityType is not null) && ReturnsEntity(method.ReturnType, entityType);
         var columns = entityColumns
-            .Select(x => ResolveColumn(x, scope, entityParam is not null, diagnostics, location))
+            .Select(x => ResolveColumn(x, scope, BindsValue(x), diagnostics, location))
             .ToArray();
         var borrowedProblems = new List<(IPropertySymbol Property, ValueBindingProblem Problem)>();
         var valueParams = ResolveValueParams(valueParamSymbols, entityColumns, pairing, scope, naming, borrowedProblems);
         if ((entityType is not null) && (entityParam is null) && (borrowedProblems.Count > 0))
         {
-            var returnsEntity = ReturnsEntity(method.ReturnType, entityType);
             foreach (var (property, problem) in borrowedProblems)
             {
                 if (!returnsEntity || !EntityPropertyHelper.IsMapped(entityType, property, method.ContainingAssembly))
@@ -82,14 +86,64 @@ internal static class MethodResolver
             }
         }
 
+        ReportUnusedParameters(method.Name, valueParams, pairing, hasEntityType, entityParam?.Name, diagnostics, location);
+
         return new MethodResolution(
             method.Name,
-            tableName,
+            new TableBinding(schema, tableName),
             hasEntityType,
             entityType?.Name,
             entityParam?.Name,
             new EquatableArray<ColumnBinding>(columns),
-            new EquatableArray<ParameterBinding>(valueParams));
+            new EquatableArray<ParameterBinding>(valueParams),
+            pairing == ParameterPairing.KeysInOrder ? ResolveConditions(columns, valueParams, entityParam?.Name) : []);
+
+        bool BindsValue(EntityColumn column) =>
+            (entityParam is not null) &&
+            ((pairing != ParameterPairing.KeysInOrder) ||
+             (column.IsKey && !(returnsEntity && EntityPropertyHelper.IsMapped(entityType!, column.Symbol, method.ContainingAssembly))));
+    }
+
+    private static EquatableArray<ConditionBinding> ResolveConditions(IEnumerable<ColumnBinding> columns, IEnumerable<ParameterBinding> parameters, string? entityParamName) =>
+        new(entityParamName is null
+            ? parameters
+                .Where(static x => x.Flags == ParameterFlags.None)
+                .Select(static x => new ConditionBinding(x.ColumnName, x.Name, CSharpIdentifier.Escape(x.Name), x.Binding))
+            : columns
+                .Where(static x => x.Flags.IsKey())
+                .Select(x => new ConditionBinding(x.ColumnName, x.PropertyName, SqlEmit.MemberAccess(entityParamName, x.PropertyName), x.Binding)));
+
+    private static void ReportUnusedParameters(
+        string methodName,
+        ParameterBinding[] parameters,
+        ParameterPairing pairing,
+        bool hasEntityType,
+        string? entityParamName,
+        List<DiagnosticInfo> diagnostics,
+        LocationInfo? location)
+    {
+        if (((pairing == ParameterPairing.Entity) && (entityParamName is null)) ||
+            ((pairing == ParameterPairing.Paging) && !hasEntityType))
+        {
+            return;
+        }
+
+        var limit = parameters.FirstOrDefault(static x => x.Flags.IsLimit());
+        var offset = parameters.FirstOrDefault(static x => x.Flags.IsOffset());
+        foreach (var parameter in parameters)
+        {
+            var used = pairing switch
+            {
+                ParameterPairing.None => false,
+                ParameterPairing.Paging => ReferenceEquals(parameter, limit) || ReferenceEquals(parameter, offset),
+                _ when entityParamName is not null => parameter.Name == entityParamName,
+                _ => parameter.Flags == ParameterFlags.None
+            };
+            if (!used)
+            {
+                diagnostics.Add(new DiagnosticInfo(BuilderDiagnostics.ParameterUnused, location, methodName, parameter.Name));
+            }
+        }
     }
 
     private static bool ReturnsEntity(ITypeSymbol returnType, INamedTypeSymbol entityType)
@@ -127,7 +181,7 @@ internal static class MethodResolver
 
             var columnName = ColumnName(parameter, naming);
             EntityColumn? column = null;
-            if ((pairing != ParameterPairing.None) && (flags == ParameterFlags.None))
+            if ((pairing is ParameterPairing.ByName or ParameterPairing.KeysInOrder) && (flags == ParameterFlags.None))
             {
                 if ((pairing == ParameterPairing.KeysInOrder) && (keyIndex < keys.Count))
                 {
@@ -138,6 +192,10 @@ internal static class MethodResolver
                 else
                 {
                     column = FindColumn(columns, columnName);
+                    if ((column is { } matched) && !HasAttribute(parameter, NameAttributeName))
+                    {
+                        columnName = matched.Column;
+                    }
                 }
             }
 

@@ -8,8 +8,8 @@ using SourceGenerateHelper;
 // REPLACE INTO (same column/value shape as INSERT).
 internal sealed record MySqlReplaceModel(
     string MethodName,
-    string TableName,
+    TableBinding Table,
     EquatableArray<ParameterBinding> ValueParams,
     EquatableArray<ColumnBinding> Columns,
     string? EntityParamName)
-    : MySqlMethodModel(MethodName, TableName, ValueParams);
+    : MySqlMethodModel(MethodName, Table, ValueParams);

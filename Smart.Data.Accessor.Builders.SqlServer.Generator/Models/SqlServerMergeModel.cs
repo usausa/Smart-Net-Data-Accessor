@@ -8,9 +8,10 @@ using SourceGenerateHelper;
 // MERGE-based UPSERT. Matches on [Key]; WHEN MATCHED updates the non-key, non-[DatabaseManaged] columns and WHEN NOT MATCHED inserts. Entity mode only.
 internal sealed record SqlServerMergeModel(
     string MethodName,
-    string TableName,
+    TableBinding Table,
     EquatableArray<ParameterBinding> ValueParams,
     EquatableArray<ColumnBinding> Columns,
     string? EntityParamName,
-    bool HasEntityType)
-    : SqlServerMethodModel(MethodName, TableName, ValueParams);
+    bool HasEntityType,
+    bool HoldLock)
+    : SqlServerMethodModel(MethodName, Table, ValueParams);

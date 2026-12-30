@@ -7,6 +7,6 @@ using SourceGenerateHelper;
 // SELECT COUNT(*) FROM <table>.
 internal sealed record PostgresCountModel(
     string MethodName,
-    string TableName,
+    TableBinding Table,
     EquatableArray<ParameterBinding> ValueParams)
-    : PostgresMethodModel(MethodName, TableName, ValueParams);
+    : PostgresMethodModel(MethodName, Table, ValueParams);

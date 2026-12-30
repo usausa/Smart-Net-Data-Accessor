@@ -1619,6 +1619,219 @@ public partial class DiagnosticTests
         Assert.Equal([id], diagnostics.Select(static x => x.Id));
     }
 
+    [Theory]
+    [InlineData("Select", "int type", "type")]
+    [InlineData("Count", "int type", "type")]
+    [InlineData("Truncate", "int id", "id")]
+    [InlineData("Insert", "Entity entity, int extra", "extra")]
+    [InlineData("Update", "Entity entity, int extra", "extra")]
+    [InlineData("Delete", "int id, [Limit] int limit", "limit")]
+    [InlineData("SelectSingle", "int id, [Offset] int offset", "offset")]
+    [InlineData("SqlSelect", "int type", "type")]
+    [InlineData("SqlCount", "int type", "type")]
+    [InlineData("SqlTruncate", "int id", "id")]
+    [InlineData("SqlInsert", "Entity entity, int extra", "extra")]
+    [InlineData("SqlUpdate", "Entity entity, int extra", "extra")]
+    [InlineData("SqlDelete", "int id, [Limit] int limit", "limit")]
+    [InlineData("SqlSelectSingle", "int id, [Offset] int offset", "offset")]
+    [InlineData("MySqlSelect", "int type", "type")]
+    [InlineData("MySqlCount", "int type", "type")]
+    [InlineData("MySqlTruncate", "int id", "id")]
+    [InlineData("MySqlInsert", "Entity entity, int extra", "extra")]
+    [InlineData("MySqlUpdate", "Entity entity, int extra", "extra")]
+    [InlineData("MySqlDelete", "int id, [Limit] int limit", "limit")]
+    [InlineData("MySqlSelectSingle", "int id, [Offset] int offset", "offset")]
+    [InlineData("PgSelect", "int type", "type")]
+    [InlineData("PgCount", "int type", "type")]
+    [InlineData("PgTruncate", "int id", "id")]
+    [InlineData("PgInsert", "Entity entity, int extra", "extra")]
+    [InlineData("PgUpdate", "Entity entity, int extra", "extra")]
+    [InlineData("PgDelete", "int id, [Limit] int limit", "limit")]
+    [InlineData("PgSelectSingle", "int id, [Offset] int offset", "offset")]
+    [InlineData("Delete", "Entity entity, int extra", "extra")]
+    [InlineData("SelectSingle", "Entity entity, int extra", "extra")]
+    [InlineData("Insert", "int id, [Limit] int limit", "limit")]
+    [InlineData("Select", "[Limit] int limit, [Limit] int second", "second")]
+    [InlineData("SqlMerge", "Entity entity, int extra", "extra")]
+    [InlineData("PgUpsert", "Entity entity, int extra", "extra")]
+    [InlineData("MySqlUpsert", "Entity entity, int extra", "extra")]
+    [InlineData("MySqlReplace", "Entity entity, int extra", "extra")]
+    [InlineData("MySqlInsertIgnore", "Entity entity, int extra", "extra")]
+    public void UnusedBuilderParameterEmitsSda1015(string attribute, string parameters, string unused)
+    {
+        var diagnostics = GeneratorTestHelper.GetDiagnostics(CreateBuilderParameterSource(attribute, parameters));
+
+        var diagnostic = Assert.Single(diagnostics);
+        Assert.Equal("SDA1015", diagnostic.Id);
+        Assert.Equal(DiagnosticSeverity.Warning, diagnostic.Severity);
+        Assert.Contains($"parameter=[{unused}]", diagnostic.GetMessage(CultureInfo.InvariantCulture), StringComparison.Ordinal);
+    }
+
+    [Theory]
+    [InlineData("Select", "DbConnection con, [Limit] int limit, [Offset] int offset, CancellationToken token")]
+    [InlineData("Count", "DbConnection con, DbTransaction tx")]
+    [InlineData("Insert", "Entity entity")]
+    [InlineData("Insert", "int id, string name")]
+    [InlineData("Update", "Entity entity")]
+    [InlineData("Delete", "int id, string name")]
+    [InlineData("SelectSingle", "int id, string name")]
+    [InlineData("SqlSelect", "DbConnection con, [Limit] int limit, [Offset] int offset, CancellationToken token")]
+    [InlineData("SqlCount", "DbConnection con, DbTransaction tx")]
+    [InlineData("SqlInsert", "Entity entity")]
+    [InlineData("SqlInsert", "int id, string name")]
+    [InlineData("SqlUpdate", "Entity entity")]
+    [InlineData("SqlDelete", "int id, string name")]
+    [InlineData("SqlSelectSingle", "int id, string name")]
+    [InlineData("MySqlSelect", "DbConnection con, [Limit] int limit, [Offset] int offset, CancellationToken token")]
+    [InlineData("MySqlCount", "DbConnection con, DbTransaction tx")]
+    [InlineData("MySqlInsert", "Entity entity")]
+    [InlineData("MySqlInsert", "int id, string name")]
+    [InlineData("MySqlUpdate", "Entity entity")]
+    [InlineData("MySqlDelete", "int id, string name")]
+    [InlineData("MySqlSelectSingle", "int id, string name")]
+    [InlineData("PgSelect", "DbConnection con, [Limit] int limit, [Offset] int offset, CancellationToken token")]
+    [InlineData("PgCount", "DbConnection con, DbTransaction tx")]
+    [InlineData("PgInsert", "Entity entity")]
+    [InlineData("PgInsert", "int id, string name")]
+    [InlineData("PgUpdate", "Entity entity")]
+    [InlineData("PgDelete", "int id, string name")]
+    [InlineData("PgSelectSingle", "int id, string name")]
+    [InlineData("Delete", "Entity entity")]
+    [InlineData("SelectSingle", "Entity entity")]
+    [InlineData("SqlDelete", "Entity entity")]
+    [InlineData("SqlSelectSingle", "Entity entity")]
+    [InlineData("MySqlDelete", "Entity entity")]
+    [InlineData("MySqlSelectSingle", "Entity entity")]
+    [InlineData("PgDelete", "Entity entity")]
+    [InlineData("PgSelectSingle", "Entity entity")]
+    [InlineData("SqlMerge", "Entity entity")]
+    [InlineData("PgUpsert", "Entity entity")]
+    [InlineData("MySqlUpsert", "Entity entity")]
+    public void UsedBuilderParameterEmitsNoDiagnostic(string attribute, string parameters)
+    {
+        var problems = GeneratorTestHelper.GetProblemIds(CreateBuilderParameterSource(attribute, parameters));
+
+        Assert.Empty(problems);
+    }
+
+    [Theory]
+    [InlineData("Delete")]
+    [InlineData("SelectSingle")]
+    [InlineData("SqlDelete")]
+    [InlineData("SqlSelectSingle")]
+    [InlineData("MySqlDelete")]
+    [InlineData("MySqlSelectSingle")]
+    [InlineData("PgDelete")]
+    [InlineData("PgSelectSingle")]
+    public void EntityParameterWithoutKeyEmitsSda1006(string attribute)
+    {
+        var source = $$"""
+            using Smart.Data.Accessor.Attributes;
+
+            internal sealed class Entity
+            {
+                public int Id { get; set; }
+            }
+
+            [DataAccessor]
+            internal sealed partial class Accessor
+            {
+                [{{attribute}}(typeof(Entity))]
+                [Execute]
+                public partial int Run(Entity entity);
+            }
+            """;
+
+        var diagnostics = GeneratorTestHelper.GetDiagnostics(source);
+
+        Assert.Equal(["SDA1006"], diagnostics.Select(static x => x.Id));
+    }
+
+    [Theory]
+    [InlineData("Delete", "Execute", "int", "Id", "SDA1011")]
+    [InlineData("Delete", "Execute", "int", "Value")]
+    [InlineData("SelectSingle", "QueryFirstOrDefault", "Entity?", "Id", "SDA0304")]
+    [InlineData("SelectSingle", "ExecuteScalar", "int", "Id", "SDA1011")]
+    [InlineData("SelectSingle", "ExecuteScalar", "int", "Value")]
+    public void EntityParameterReportsOnlyKeyConverterProblem(string attribute, string methodType, string returnType, string property, params string[] ids)
+    {
+        var source = $$"""
+            #nullable enable
+            using Smart.Data.Accessor.Attributes;
+
+            internal sealed class NotAConverter
+            {
+            }
+
+            internal sealed class Entity
+            {
+                [Key]
+                {{(property == "Id" ? "[TypeHandler(typeof(NotAConverter))]" : string.Empty)}}
+                public long Id { get; set; }
+
+                {{(property == "Value" ? "[TypeHandler(typeof(NotAConverter))]" : string.Empty)}}
+                public long Value { get; set; }
+            }
+
+            [DataAccessor]
+            internal sealed partial class Accessor
+            {
+                [{{attribute}}(typeof(Entity))]
+                [{{methodType}}]
+                public partial {{returnType}} Run(Entity entity);
+            }
+            """;
+
+        var diagnostics = GeneratorTestHelper.GetDiagnostics(source);
+
+        Assert.Equal(ids, diagnostics.Select(static x => x.Id));
+    }
+
+    [Theory]
+    [InlineData("Select(Table = \"T\")", "int type")]
+    [InlineData("Update(Table = \"T\")", "int id")]
+    public void UnresolvableBuilderEmitsOnlySda1005(string attribute, string parameters)
+    {
+        var source = $$"""
+            using Smart.Data.Accessor.Attributes;
+
+            [DataAccessor]
+            internal sealed partial class Accessor
+            {
+                [{{attribute}}]
+                [Execute]
+                public partial int Run({{parameters}});
+            }
+            """;
+
+        var diagnostics = GeneratorTestHelper.GetDiagnostics(source);
+
+        Assert.Equal(["SDA1005"], diagnostics.Select(static x => x.Id));
+    }
+
+    private static string CreateBuilderParameterSource(string attribute, string parameters) =>
+        $$"""
+        using System.Data.Common;
+        using System.Threading;
+        using Smart.Data.Accessor.Attributes;
+
+        internal sealed class Entity
+        {
+            [Key]
+            public int Id { get; set; }
+
+            public string Name { get; set; } = string.Empty;
+        }
+
+        [DataAccessor]
+        internal sealed partial class Accessor
+        {
+            [{{attribute}}(typeof(Entity))]
+            [Execute]
+            public partial int Run({{parameters}});
+        }
+        """;
+
     [Fact]
     public void ErrorsCannotBeSuppressed()
     {

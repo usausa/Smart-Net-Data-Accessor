@@ -7,6 +7,6 @@ using SourceGenerateHelper;
 // TRUNCATE TABLE <table>.
 internal sealed record MySqlTruncateModel(
     string MethodName,
-    string TableName,
+    TableBinding Table,
     EquatableArray<ParameterBinding> ValueParams)
-    : MySqlMethodModel(MethodName, TableName, ValueParams);
+    : MySqlMethodModel(MethodName, Table, ValueParams);

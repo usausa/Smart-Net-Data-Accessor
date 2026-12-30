@@ -8,8 +8,8 @@ using SourceGenerateHelper;
 // SELECT <columns> FROM <table> [LIMIT/OFFSET paging]. Entity required.
 internal sealed record MySqlSelectModel(
     string MethodName,
-    string TableName,
+    TableBinding Table,
     EquatableArray<ParameterBinding> ValueParams,
     EquatableArray<ColumnBinding> Columns,
     bool HasEntityType)
-    : MySqlMethodModel(MethodName, TableName, ValueParams);
+    : MySqlMethodModel(MethodName, Table, ValueParams);

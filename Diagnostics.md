@@ -116,7 +116,7 @@
 | SDA1003 | ❌ Error | QueryBuilder attribute specifies neither an entity type nor a table name | Specify the entity type with `typeof(T)`, or set `Table` |
 | SDA1004 | ❌ Error | An entity property `[DbType]` specifies a value the enum does not define, and it is not used | Specify a defined `DbType` value |
 | SDA1005 | ❌ Error | QueryBuilder needs an entity type to determine the column list | Specify the entity type with `typeof(T)` |
-| SDA1006 | ❌ Error | Entity has no property marked `[Key]`, which an `Update` (it would update every row), a Postgres `Upsert` or a SQL Server `Merge` requires | Mark the key property with `[Key]` |
+| SDA1006 | ❌ Error | Entity has no property marked `[Key]`, which an `Update` (it would update every row), a Postgres `Upsert`, a SQL Server `Merge`, or a `Delete` / `SelectSingle` that takes the entity requires | Mark the key property with `[Key]` |
 | SDA1007 | ⚠️ Warning | `[TypeMap]` declares a `DbType` that conflicts with `[TypeHandler<>]`; `[TypeHandler]` takes precedence | Remove the conflicting `[TypeMap]` `DbType` |
 | SDA1008 | ⚠️ Warning | Entity has no property marked `[Key]`, so a `Delete` / `SelectSingle` / MySQL `Upsert` builder uses the parameters or unique indexes instead of the key | Mark the key property with `[Key]` |
 | SDA1009 | ❌ Error | An entity property has both `[DbType(DbType)]` and `[DbType<TEnum>]` | Leave a single `[DbType]` attribute |
@@ -125,3 +125,4 @@
 | SDA1012 | ❌ Error | An entity property converter declares a `TClr` that does not match the property type (reported when the builder binds the entity's values or a parameter uses the property's attributes, unless SDA0305 reports it for the result) | Align `TClr` with the property type |
 | SDA1013 | ❌ Error | An entity property converter type does not provide a static implementation of `FromDb`/`ToDb` (reported when the builder binds the entity's values or a parameter uses the property's attributes, unless SDA0306 reports it for the result) | Add the static `FromDb`/`ToDb` implementation |
 | SDA1014 | ⚠️ Warning | An entity property has multiple `[TypeHandler<>]` attributes; only one converter is honored (reported when the builder binds the entity's values or a parameter uses the property's attributes, unless SDA0309 reports it for the result) | Leave a single `[TypeHandler<>]` |
+| SDA1015 | ⚠️ Warning | A method parameter (other than a connection, transaction or `CancellationToken`) is never used by the builder, e.g. a condition on `Select` / `Count`, or a parameter next to the entity | Remove the parameter, or write the statement in 2-way SQL |

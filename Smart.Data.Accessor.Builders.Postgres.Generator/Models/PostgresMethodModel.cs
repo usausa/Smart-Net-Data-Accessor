@@ -8,7 +8,7 @@ using SourceGenerateHelper;
 // Base of the PostgreSQL builder's per-kind models (owned by this generator; does not inherit a shared DTO). The minimum common to every kind + BindMarker (last).
 internal abstract record PostgresMethodModel(
     string MethodName,
-    string TableName,
+    TableBinding Table,
     EquatableArray<ParameterBinding> ValueParams)
 {
     public char BindMarker { get; init; } = '@';

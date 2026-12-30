@@ -8,9 +8,9 @@ using SourceGenerateHelper;
 // INSERT (with RETURNING clause). Entity mode when EntityParamName is set; otherwise parameter mode.
 internal sealed record PostgresInsertModel(
     string MethodName,
-    string TableName,
+    TableBinding Table,
     EquatableArray<ParameterBinding> ValueParams,
     EquatableArray<ColumnBinding> Columns,
     string? EntityParamName,
     string? ReturningColumns)
-    : PostgresMethodModel(MethodName, TableName, ValueParams);
+    : PostgresMethodModel(MethodName, Table, ValueParams);

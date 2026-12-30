@@ -8,9 +8,9 @@ using SourceGenerateHelper;
 // INSERT ... ON CONFLICT (key) DO UPDATE. Matches on [Key]; updates the non-key, non-[DatabaseManaged] columns. Entity mode only.
 internal sealed record PostgresUpsertModel(
     string MethodName,
-    string TableName,
+    TableBinding Table,
     EquatableArray<ParameterBinding> ValueParams,
     EquatableArray<ColumnBinding> Columns,
     string? EntityParamName,
     bool HasEntityType)
-    : PostgresMethodModel(MethodName, TableName, ValueParams);
+    : PostgresMethodModel(MethodName, Table, ValueParams);

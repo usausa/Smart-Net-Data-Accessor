@@ -8,7 +8,7 @@ using SourceGenerateHelper;
 // Base of the SQL Server builder's per-kind models (owned by this generator; does not inherit a shared DTO). The minimum common to every kind + BindMarker (last).
 internal abstract record SqlServerMethodModel(
     string MethodName,
-    string TableName,
+    TableBinding Table,
     EquatableArray<ParameterBinding> ValueParams)
 {
     public char BindMarker { get; init; } = '@';

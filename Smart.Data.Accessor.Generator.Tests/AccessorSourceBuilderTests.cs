@@ -19,6 +19,7 @@ public sealed class AccessorSourceBuilderTests
         bool isDbConnection = false) =>
         new(
             name,
+            name,
             typeFullName,
             false,
             isDbConnection,

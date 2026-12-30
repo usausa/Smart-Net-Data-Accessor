@@ -7,6 +7,6 @@ using SourceGenerateHelper;
 // SELECT COUNT(*) FROM <table>.
 internal sealed record SqlServerCountModel(
     string MethodName,
-    string TableName,
+    TableBinding Table,
     EquatableArray<ParameterBinding> ValueParams)
-    : SqlServerMethodModel(MethodName, TableName, ValueParams);
+    : SqlServerMethodModel(MethodName, Table, ValueParams);

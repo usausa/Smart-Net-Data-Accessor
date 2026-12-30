@@ -174,7 +174,7 @@ public sealed class GeneratedCodeTests
         var result = GeneratorTestHelper.Run(source, ("Accessor.Run", "delete from Data order by /*# order */col"));
         var text = result.AllGeneratedText;
 
-        Assert.Contains("__sb.Append(order);", text, StringComparison.Ordinal);
+        Assert.Contains("ExecuteHelper.AppendRaw(__sb, order);", text, StringComparison.Ordinal);
         Assert.Contains("StringBuilderPool.Rent()", text, StringComparison.Ordinal);
     }
 
@@ -199,15 +199,15 @@ public sealed class GeneratedCodeTests
             """;
 
         // A raw marker over a non-nullable value type (enum / int) must compile as well: the emitted
-        // Append() relies on overload resolution instead of a null-conditional (which is a CS0023 on a
+        // AppendRaw() relies on overload resolution instead of a null-conditional (which is a CS0023 on a
         // non-nullable value type). The harness compiles the generated code, so a regression fails here.
         var result = GeneratorTestHelper.Run(
             source,
             ("Accessor.Run", "delete from Data where Id < /*# top */0 order by Id /*# order */asc"));
         var text = result.AllGeneratedText;
 
-        Assert.Contains("__sb.Append(top);", text, StringComparison.Ordinal);
-        Assert.Contains("__sb.Append(order);", text, StringComparison.Ordinal);
+        Assert.Contains("ExecuteHelper.AppendRaw(__sb, top);", text, StringComparison.Ordinal);
+        Assert.Contains("ExecuteHelper.AppendRaw(__sb, order);", text, StringComparison.Ordinal);
     }
 
     [Fact]
@@ -245,7 +245,7 @@ public sealed class GeneratedCodeTests
         var text = result.AllGeneratedText;
 
         Assert.Contains("using static App.SortHelper;", text, StringComparison.Ordinal);
-        Assert.Contains("__sb.Append(Resolve(sort));", text, StringComparison.Ordinal);
+        Assert.Contains("ExecuteHelper.AppendRaw(__sb, Resolve(sort));", text, StringComparison.Ordinal);
     }
 
     [Fact]
@@ -1908,5 +1908,34 @@ public sealed class GeneratedCodeTests
             ("Accessor.Query", "select Id from Data"));
 
         Assert.DoesNotContain("SkipLocalsInit", result.AllGeneratedText, StringComparison.Ordinal);
+    }
+
+    [Theory]
+    [InlineData("top.ToString().ToCharArray()")]
+    [InlineData("top.ToString().AsSpan()")]
+    [InlineData("new System.Text.StringBuilder()")]
+    [InlineData("top > 0")]
+    [InlineData("top > 0 ? 'a' : 'b'")]
+    [InlineData("(int?)top")]
+    [InlineData("(short)top")]
+    [InlineData("(object)top")]
+    [InlineData("$\"{top}\"")]
+    public void RawSqlAcceptsAnyExpression(string expression)
+    {
+        const string source = """
+            using System;
+            using Smart.Data.Accessor.Attributes;
+
+            [DataAccessor]
+            internal sealed partial class Accessor
+            {
+                [Execute]
+                public partial int Run(int top);
+            }
+            """;
+
+        var text = GeneratorTestHelper.Run(source, ("Accessor.Run", $"/*!using System */ delete from Data where Id < /*# {expression} */0")).AllGeneratedText;
+
+        Assert.Contains($"ExecuteHelper.AppendRaw(__sb, {expression});", text, StringComparison.Ordinal);
     }
 }

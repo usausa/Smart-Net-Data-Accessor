@@ -8,6 +8,7 @@ using SourceGenerateHelper;
 // DELETE FROM. WHERE = bind parameters (mapped to key columns).
 internal sealed record MySqlDeleteModel(
     string MethodName,
-    string TableName,
-    EquatableArray<ParameterBinding> ValueParams)
-    : MySqlMethodModel(MethodName, TableName, ValueParams);
+    TableBinding Table,
+    EquatableArray<ParameterBinding> ValueParams,
+    EquatableArray<ConditionBinding> Conditions)
+    : MySqlMethodModel(MethodName, Table, ValueParams);

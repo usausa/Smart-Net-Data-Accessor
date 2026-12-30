@@ -19,7 +19,9 @@ internal readonly record struct ClassScan(
     char? AssemblyMarker,
     char? ClassMarker,
     NamingConvention? AssemblyNaming,
-    NamingConvention? ClassNaming);
+    NamingConvention? ClassNaming,
+    string? AssemblySchema,
+    string? ClassSchema);
 
 // 対象メソッドと、そのスコープまで解決済みの生成設定を保持する。
 // Holds a target method and generation settings resolved through its scope.

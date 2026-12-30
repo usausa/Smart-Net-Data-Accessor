@@ -5,7 +5,7 @@ using System.Text;
 using Smart.Data.Accessor.Generator.Sql;
 using Smart.Data.Accessor.Generator.Sql.Nodes;
 
-// End-to-end checks of the SQL parsing pipeline (SqlTokenizer → SqlTokenNormalizer → NodeBuilder)
+// End-to-end checks of the SQL parsing pipeline (SqlTokenizer → NodeBuilder)
 // focused on whitespace handling around comments and query hints.
 public sealed class SqlPipelineTests
 {
@@ -178,8 +178,7 @@ public sealed class SqlPipelineTests
     private static string RunSqlText(string source)
     {
         var tokens = new SqlTokenizer(source).Tokenize();
-        var normalized = SqlTokenNormalizer.Normalize(tokens);
-        var nodes = new NodeBuilder(normalized).Build();
+        var nodes = new NodeBuilder(tokens).Build();
 
         var sb = new StringBuilder();
         foreach (var node in nodes)
@@ -198,8 +197,7 @@ public sealed class SqlPipelineTests
     private static string EmitStatic(string source, params string[] knownParameters)
     {
         var tokens = new SqlTokenizer(source).Tokenize();
-        var normalized = SqlTokenNormalizer.Normalize(tokens);
-        var nodes = new NodeBuilder(normalized).Build();
+        var nodes = new NodeBuilder(tokens).Build();
         var result = NodeEmitter.Emit(nodes, new HashSet<string>(knownParameters));
         return result.StaticSqlText ?? "[dynamic SQL — no static text]";
     }

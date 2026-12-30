@@ -1,9 +1,12 @@
 namespace Smart.Data.Accessor.Tests;
 
 using System.Data;
+using System.Globalization;
+using System.Numerics;
 using System.Text;
 
 using Smart.Data.Accessor.Helpers;
+using Smart.Data.Accessor.Tests.Mock;
 using Smart.Data.Accessor.Tests.Models;
 using Smart.Mock.Data;
 
@@ -279,5 +282,127 @@ public sealed class ExecuteHelperTests
 
         Assert.Equal(ParameterDirection.ReturnValue, parameter.Direction);
         Assert.Equal(DbType.Int32, parameter.DbType);
+    }
+
+    // ---- Date / time ----
+
+    private static readonly DateOnly Date = new(2026, 12, 29);
+
+    private static readonly TimeOnly Time = new(10, 20, 30);
+
+    private static readonly DateTimeOffset Offset = new(2026, 12, 29, 10, 20, 30, TimeSpan.Zero);
+
+    [Fact]
+    public void GetValueReadsDateAndTimeByFieldValue()
+    {
+        using var date = new FieldValueDataReader(Date.ToDateTime(TimeOnly.MinValue), Date);
+        Assert.Equal(Date, ExecuteHelper.GetValue<DateOnly>(date, 0));
+        Assert.Equal(Date, ExecuteHelper.GetValue<DateOnly?>(date, 0));
+
+        using var time = new FieldValueDataReader(Time.ToTimeSpan(), Time);
+        Assert.Equal(Time, ExecuteHelper.GetValue<TimeOnly>(time, 0));
+        Assert.Equal(Time, ExecuteHelper.GetValue<TimeOnly?>(time, 0));
+
+        using var offset = new FieldValueDataReader(new DateTime(2026, 12, 29, 1, 2, 3), Offset);
+        Assert.Equal(Offset, ExecuteHelper.GetValue<DateTimeOffset>(offset, 0));
+        Assert.Equal(Offset, ExecuteHelper.GetValue<DateTimeOffset?>(offset, 0));
+
+        using var span = new FieldValueDataReader(Time, Time.ToTimeSpan());
+        Assert.Equal(Time.ToTimeSpan(), ExecuteHelper.GetValue<TimeSpan>(span, 0));
+        Assert.Equal(Time.ToTimeSpan(), ExecuteHelper.GetValue<TimeSpan?>(span, 0));
+    }
+
+    [Fact]
+    public void ConvertScalarConvertsDateAndTime()
+    {
+        Assert.Equal(Date, ExecuteHelper.ConvertScalar<DateOnly>(new DateTime(2026, 12, 29)));
+        Assert.Equal(Date, ExecuteHelper.ConvertScalar<DateOnly?>(new DateTime(2026, 12, 29)));
+        Assert.Equal(Date, ExecuteHelper.ConvertScalar<DateOnly>("2026-12-29"));
+        Assert.Equal(Time, ExecuteHelper.ConvertScalar<TimeOnly>(new TimeSpan(10, 20, 30)));
+        Assert.Equal(Time, ExecuteHelper.ConvertScalar<TimeOnly>("10:20:30"));
+        Assert.Equal(Offset, ExecuteHelper.ConvertScalar<DateTimeOffset>(new DateTime(2026, 12, 29, 10, 20, 30, DateTimeKind.Utc)));
+        Assert.Equal(TimeSpan.Zero, ExecuteHelper.ConvertScalar<DateTimeOffset>("2026-12-29 10:20:30").Offset);
+        Assert.Equal(new DateTimeOffset(2026, 12, 29, 10, 20, 30, TimeSpan.FromHours(9)), ExecuteHelper.ConvertScalar<DateTimeOffset>("2026-12-29 10:20:30+09:00"));
+        Assert.Equal(new TimeSpan(10, 20, 30), ExecuteHelper.ConvertScalar<TimeSpan>(Time));
+        Assert.Equal(new TimeSpan(10, 20, 30), ExecuteHelper.ConvertScalar<TimeSpan?>("10:20:30"));
+    }
+
+    [Fact]
+    public void ConvertScalarThrowsWhenDateOrTimeWouldLoseInformation()
+    {
+        Assert.Throws<InvalidCastException>(static () => ExecuteHelper.ConvertScalar<DateOnly>(new DateTime(2026, 12, 29, 1, 0, 0)));
+        Assert.Throws<InvalidCastException>(static () => ExecuteHelper.ConvertScalar<DateTimeOffset>(new DateTime(2026, 12, 29)));
+        Assert.Throws<InvalidCastException>(static () => ExecuteHelper.ConvertScalar<TimeOnly>(new DateTime(2026, 12, 29)));
+    }
+
+    // ---- AppendRaw ----
+
+    [Theory]
+    [InlineData("ja-JP")]
+    [InlineData("de-DE")]
+    [InlineData("sv-SE")]
+    [InlineData("ar-SA")]
+    public void AppendRawIsCultureInvariant(string culture)
+    {
+        var original = CultureInfo.CurrentCulture;
+        CultureInfo.CurrentCulture = CultureInfo.GetCultureInfo(culture);
+        try
+        {
+            var sql = new StringBuilder();
+            ExecuteHelper.AppendRaw(sql, 1.5);
+            ExecuteHelper.AppendRaw(sql, '|');
+            ExecuteHelper.AppendRaw(sql, -1.5m);
+            ExecuteHelper.AppendRaw(sql, "|");
+            ExecuteHelper.AppendRaw(sql, -1);
+            ExecuteHelper.AppendRaw(sql, "|".AsSpan());
+            ExecuteHelper.AppendRaw(sql, (int?)-2);
+            ExecuteHelper.AppendRaw(sql, "|".ToCharArray());
+            ExecuteHelper.AppendRaw(sql, Date);
+            ExecuteHelper.AppendRaw(sql, new StringBuilder("|"));
+            ExecuteHelper.AppendRaw(sql, DataType.Large);
+            ExecuteHelper.AppendRaw(sql, true);
+            var text = "a";
+            ExecuteHelper.AppendRaw(sql, $"|{-2.5}|{-3,4}|{1.5:F2}|{text}|{"b".AsSpan()}");
+            ExecuteHelper.AppendRaw(sql, "|");
+            ExecuteHelper.AppendRaw(sql, (object)-1.5);
+            ExecuteHelper.AppendRaw(sql, (object)-4);
+            ExecuteHelper.AppendRaw(sql, (object)-5L);
+            ExecuteHelper.AppendRaw(sql, (object)"c");
+            ExecuteHelper.AppendRaw(sql, (string?)null);
+            ExecuteHelper.AppendRaw(sql, (int?)null);
+            ExecuteHelper.AppendRaw(sql, (object?)null);
+
+            Assert.Equal("1.5|-1.5|-1|-2|12/29/2026|LargeTrue|-2.5|  -3|1.50|a|b|-1.5-4-5c", sql.ToString());
+        }
+        finally
+        {
+            CultureInfo.CurrentCulture = original;
+        }
+    }
+
+    [Fact]
+    public void AppendRawAppendsIntegerLimits()
+    {
+        var sql = new StringBuilder();
+
+        ExecuteHelper.AppendRaw(sql, Int32.MinValue);
+        sql.Append('|');
+        ExecuteHelper.AppendRaw(sql, Int64.MinValue);
+        sql.Append('|');
+        ExecuteHelper.AppendRaw(sql, SByte.MinValue);
+        sql.Append('|');
+        ExecuteHelper.AppendRaw(sql, Int16.MinValue);
+        sql.Append('|');
+        ExecuteHelper.AppendRaw(sql, Byte.MaxValue);
+        sql.Append('|');
+        ExecuteHelper.AppendRaw(sql, UInt16.MaxValue);
+        sql.Append('|');
+        ExecuteHelper.AppendRaw(sql, UInt32.MaxValue);
+        sql.Append('|');
+        ExecuteHelper.AppendRaw(sql, UInt64.MaxValue);
+        sql.Append('|');
+        ExecuteHelper.AppendRaw(sql, BigInteger.Pow(10, 200));
+
+        Assert.Equal("-2147483648|-9223372036854775808|-128|-32768|255|65535|4294967295|18446744073709551615|1" + new string('0', 200), sql.ToString());
     }
 }

@@ -8,8 +8,9 @@ using SourceGenerateHelper;
 // SELECT <columns> FROM <table> WHERE <bind params, keyed to key columns>. Entity required.
 internal sealed record SelectSingleModel(
     string MethodName,
-    string TableName,
+    TableBinding Table,
     EquatableArray<ParameterBinding> ValueParams,
+    EquatableArray<ConditionBinding> Conditions,
     EquatableArray<ColumnBinding> Columns,
     bool HasEntityType)
-    : StandardMethodModel(MethodName, TableName, ValueParams);
+    : StandardMethodModel(MethodName, Table, ValueParams);

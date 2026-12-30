@@ -255,7 +255,7 @@ public sealed class ValueBindingGeneratedCodeTests
 
         var text = GeneratorTestHelper.Run(source).AllGeneratedText;
 
-        Assert.Contains("DELETE FROM \\\"T\\\" WHERE \\\"Id\\\" = @id AND \\\"name\\\" = @name", text, StringComparison.Ordinal);
+        Assert.Contains("DELETE FROM \\\"T\\\" WHERE \\\"Id\\\" = @id AND \\\"Name\\\" = @name", text, StringComparison.Ordinal);
         Assert.Contains($"{ExecuteHelper}.AddInParameter(__cmd, \"@name\", name, global::System.Data.DbType.AnsiString);", text, StringComparison.Ordinal);
     }
 

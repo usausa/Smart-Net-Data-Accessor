@@ -9,9 +9,10 @@ using SourceGenerateHelper;
 // ParameterBinding values are equatable.
 internal sealed record MethodResolution(
     string MethodName,
-    string TableName,
+    TableBinding Table,
     bool HasEntityType,
     string? EntityTypeName,
     string? EntityParamName,
     EquatableArray<ColumnBinding> Columns,
-    EquatableArray<ParameterBinding> ValueParams);
+    EquatableArray<ParameterBinding> ValueParams,
+    EquatableArray<ConditionBinding> Conditions);

@@ -8,8 +8,9 @@ using SourceGenerateHelper;
 // SELECT <columns> FROM <table> WHERE <bind parameters mapped to the [Key] columns>. Entity required.
 internal sealed record PostgresSelectSingleModel(
     string MethodName,
-    string TableName,
+    TableBinding Table,
     EquatableArray<ParameterBinding> ValueParams,
+    EquatableArray<ConditionBinding> Conditions,
     EquatableArray<ColumnBinding> Columns,
     bool HasEntityType)
-    : PostgresMethodModel(MethodName, TableName, ValueParams);
+    : PostgresMethodModel(MethodName, Table, ValueParams);

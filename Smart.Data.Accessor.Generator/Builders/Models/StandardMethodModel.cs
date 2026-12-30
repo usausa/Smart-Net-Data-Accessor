@@ -10,7 +10,7 @@ using SourceGenerateHelper;
 // common to every kind (method/table name + value params) + BindMarker (option, last). Each kind adds only what it needs.
 internal abstract record StandardMethodModel(
     string MethodName,
-    string TableName,
+    TableBinding Table,
     EquatableArray<ParameterBinding> ValueParams)
 {
     public char BindMarker { get; init; } = '@';

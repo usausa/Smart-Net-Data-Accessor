@@ -11,7 +11,7 @@ using Smart.Resolver;
 // [DataAccessorRegistration] method). Returns 0 when every path maps the seeded rows, 1 otherwise.
 internal static class Program
 {
-    public static int Main()
+    public static async Task<int> Main()
     {
         var dbPath = Path.Combine(Path.GetTempPath(), $"smart-data-accessor-aot-{Guid.NewGuid():N}.db");
         var connectionString = $"Data Source={dbPath}";
@@ -26,6 +26,8 @@ internal static class Program
             failed += RunResolver(connectionString);
             failed += RunWide(connectionString);
             failed += RunRegistrationMethod(connectionString);
+            failed += await RunValueAsync(connectionString);
+            failed += await RunReaderAsync(connectionString);
 
             Console.WriteLine(failed == 0 ? "AOT smoke: ALL PASS" : "AOT smoke: FAILED");
             return failed == 0 ? 0 : 1;
@@ -157,6 +159,44 @@ internal static class Program
         return ok ? 0 : 1;
     }
 
+    private static async Task<int> RunValueAsync(string connectionString)
+    {
+        var accessor = CreateAccessor(connectionString);
+        var rows = await accessor.QueryValueAsync([1, 2], CancellationToken.None);
+        var empty = await accessor.QueryValueAsync([], CancellationToken.None);
+
+        var canceled = false;
+        try
+        {
+            await accessor.QueryValueAsync([1], new CancellationToken(true));
+        }
+        catch (OperationCanceledException)
+        {
+            canceled = true;
+        }
+
+        var ok = (rows.Count == 1) && (rows[0].Kind == AotKind.Second) && (rows[0].Day == new DateOnly(2026, 1, 2)) &&
+                 (rows[0].At == new DateTimeOffset(2026, 1, 2, 3, 4, 5, TimeSpan.FromHours(9))) && (empty.Count == 0) && canceled;
+        Console.WriteLine($"  [{(ok ? "OK" : "NG")}] D-6 async value: {rows.Count} row(s), canceled={canceled}");
+        return ok ? 0 : 1;
+    }
+
+    private static async Task<int> RunReaderAsync(string connectionString)
+    {
+        await using var reader = await CreateAccessor(connectionString).ReadValueAsync(CancellationToken.None);
+        var ok = await reader.ReadAsync() && (reader.GetInt64(0) == 1);
+        await using var stream = reader.GetStream(1);
+        ok = ok && (stream.Length == 3) && (stream.ReadByte() == 1) && (stream is not MemoryStream);
+        Console.WriteLine($"  [{(ok ? "OK" : "NG")}] D-7 reader stream: {stream.GetType().Name}");
+        return ok ? 0 : 1;
+    }
+
+    private static AotAccessor CreateAccessor(string connectionString) =>
+        new DataAccessorFactoryBuilder()
+            .UseDbProvider(new DelegateDbProvider(() => new SqliteConnection(connectionString)))
+            .Build()
+            .Create<AotAccessor>();
+
     private static void Check(List<string> failures, string name, object expected, object actual)
     {
         if (!Equals(expected, actual))
@@ -182,7 +222,9 @@ internal static class Program
             "last_modified_by_x TEXT NOT NULL, t1_value INTEGER NOT NULL, t2_value INTEGER NOT NULL, extra_unmapped TEXT NOT NULL);" +
             "DELETE FROM Wide;" +
             "INSERT INTO Wide VALUES (1, 30, 'Tokyo', 'a@example.com', 5, '山田', '2026-01-01', 'C-1', '2026-07-19', 'SC', " +
-            "'Alice Smith', 10, 'Chiyoda 1-1', 99, 'ORG', '2020-04-01', 'admin', 21, 22, 'x');";
+            "'Alice Smith', 10, 'Chiyoda 1-1', 99, 'ORG', '2020-04-01', 'admin', 21, 22, 'x');" +
+            "CREATE TABLE Value (Id INTEGER PRIMARY KEY, Kind INTEGER NOT NULL, Day TEXT NOT NULL, At TEXT NULL, Body BLOB NOT NULL);" +
+            "INSERT INTO Value VALUES (1, 2, '2026-01-02', '2026-01-02 03:04:05+09:00', x'010203');";
         command.ExecuteNonQuery();
     }
 }

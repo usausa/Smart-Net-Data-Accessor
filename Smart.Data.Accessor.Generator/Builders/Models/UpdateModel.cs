@@ -8,9 +8,9 @@ using SourceGenerateHelper;
 // UPDATE <table> SET <non-key, non-[DatabaseManaged] columns> WHERE <key columns>. Entity mode only.
 internal sealed record UpdateModel(
     string MethodName,
-    string TableName,
+    TableBinding Table,
     EquatableArray<ParameterBinding> ValueParams,
     EquatableArray<ColumnBinding> Columns,
     string? EntityParamName,
     bool HasEntityType)
-    : StandardMethodModel(MethodName, TableName, ValueParams);
+    : StandardMethodModel(MethodName, Table, ValueParams);

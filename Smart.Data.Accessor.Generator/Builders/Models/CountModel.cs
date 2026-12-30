@@ -7,6 +7,6 @@ using SourceGenerateHelper;
 // SELECT COUNT(*) FROM <table>.
 internal sealed record CountModel(
     string MethodName,
-    string TableName,
+    TableBinding Table,
     EquatableArray<ParameterBinding> ValueParams)
-    : StandardMethodModel(MethodName, TableName, ValueParams);
+    : StandardMethodModel(MethodName, Table, ValueParams);

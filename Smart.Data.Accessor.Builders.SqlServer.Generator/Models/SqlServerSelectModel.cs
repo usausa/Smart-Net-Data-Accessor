@@ -8,8 +8,8 @@ using SourceGenerateHelper;
 // SELECT <columns> FROM <table> [OFFSET/FETCH paging]. Entity required.
 internal sealed record SqlServerSelectModel(
     string MethodName,
-    string TableName,
+    TableBinding Table,
     EquatableArray<ParameterBinding> ValueParams,
     EquatableArray<ColumnBinding> Columns,
     bool HasEntityType)
-    : SqlServerMethodModel(MethodName, TableName, ValueParams);
+    : SqlServerMethodModel(MethodName, Table, ValueParams);

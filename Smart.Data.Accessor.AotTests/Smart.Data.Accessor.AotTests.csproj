@@ -10,6 +10,8 @@
 
   <PropertyGroup>
     <PublishAot>true</PublishAot>
+    <IlcTreatWarningsAsErrors>true</IlcTreatWarningsAsErrors>
+    <TrimmerSingleWarn>false</TrimmerSingleWarn>
     <InvariantGlobalization>true</InvariantGlobalization>
     <!-- Run the trim/AOT/single-file analyzers during a plain `dotnet build` (not just publish),
          so AOT warnings surface in CI without the native toolchain. -->

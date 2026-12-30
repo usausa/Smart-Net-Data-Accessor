@@ -1,5 +1,8 @@
 namespace Smart.Data.Accessor.AotTests;
 
+using System.Data;
+using System.Data.Common;
+
 using Smart.Data.Accessor.Attributes;
 
 // Single-source Pattern B accessor exercised through all three DI paths.
@@ -14,4 +17,13 @@ internal sealed partial class AotAccessor
     // unaliased columns, against real SQLite.
     [Query]
     public partial IReadOnlyList<AotWideData> QueryWide();
+
+    [Query]
+    [Sql("SELECT Kind, Day, At FROM Value WHERE Kind IN /*@ kinds */(1)")]
+    public partial ValueTask<IReadOnlyList<AotValue>> QueryValueAsync(IReadOnlyList<int> kinds, CancellationToken cancel);
+
+    [ExecuteReader]
+    [ReaderBehavior(CommandBehavior.SequentialAccess)]
+    [Sql("SELECT Id, Body FROM Value")]
+    public partial ValueTask<DbDataReader> ReadValueAsync(CancellationToken cancel);
 }

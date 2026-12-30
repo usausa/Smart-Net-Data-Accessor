@@ -7,6 +7,6 @@ using SourceGenerateHelper;
 // TRUNCATE TABLE <table>.
 internal sealed record TruncateModel(
     string MethodName,
-    string TableName,
+    TableBinding Table,
     EquatableArray<ParameterBinding> ValueParams)
-    : StandardMethodModel(MethodName, TableName, ValueParams);
+    : StandardMethodModel(MethodName, Table, ValueParams);

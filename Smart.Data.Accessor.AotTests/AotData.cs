@@ -84,3 +84,19 @@ internal sealed class AotWideData
     [Name("t2_value")]
     public int T2Value { get; set; } = -1;
 }
+
+internal enum AotKind
+{
+    None,
+    First,
+    Second
+}
+
+internal sealed class AotValue
+{
+    public AotKind Kind { get; set; }
+
+    public DateOnly Day { get; set; }
+
+    public DateTimeOffset? At { get; set; }
+}

@@ -248,4 +248,78 @@ public sealed class ProcedurePocoGeneratedCodeTests
         Assert.Contains("await __cmd.ExecuteNonQueryAsync(", text, StringComparison.Ordinal);
         Assert.Contains("return global::Smart.Data.Accessor.Helpers.ExecuteHelper.GetOutputValue<int>(__returnValue)!;", text, StringComparison.Ordinal);
     }
+
+    [Fact]
+    public void ParameterNameAttributeNamesProcedureParameter()
+    {
+        const string source = """
+            using System.Data;
+            using Smart.Data.Accessor.Attributes;
+
+            [DataAccessor]
+            internal sealed partial class Accessor
+            {
+                [Procedure("usp_Calc")]
+                [Execute]
+                public partial void Calc([Name("user_id")] int userId, [Name("row_count")][Direction(ParameterDirection.Output)] out int rowCount, [Name("")] int other);
+            }
+            """;
+
+        var text = GeneratorTestHelper.Run(source).AllGeneratedText;
+
+        Assert.Contains("AddInParameter(__cmd, \"@user_id\", userId", text, StringComparison.Ordinal);
+        Assert.Contains("AddOutParameter(__cmd, \"@row_count\"", text, StringComparison.Ordinal);
+        Assert.Contains("rowCount = global::Smart.Data.Accessor.Helpers.ExecuteHelper.GetOutputValue<int>(__op_rowCount)", text, StringComparison.Ordinal);
+        Assert.Contains("AddInParameter(__cmd, \"@other\", other", text, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public void ParameterNameAttributeNamesDirectSqlParameter()
+    {
+        const string source = """
+            using Smart.Data.Accessor.Attributes;
+
+            [DataAccessor]
+            internal sealed partial class Accessor
+            {
+                [DirectSql]
+                [Execute]
+                public partial int Run(string sql, [Name("user_id")] int userId);
+            }
+            """;
+
+        var text = GeneratorTestHelper.Run(source).AllGeneratedText;
+
+        Assert.Contains("AddInParameter(__cmd, \"@user_id\", userId", text, StringComparison.Ordinal);
+    }
+
+    [Theory]
+    [InlineData("Execute", "int", true)]
+    [InlineData("ExecuteScalar", "int", true)]
+    [InlineData("ExecuteScalar", "System.Threading.Tasks.ValueTask<int>", true)]
+    [InlineData("QueryFirstOrDefault", "Entity?", false)]
+    [InlineData("QueryFirstOrDefault", "System.Threading.Tasks.ValueTask<Entity?>", false)]
+    public void ReturnValueParameterIsAddedOnlyForExecute(string attribute, string returnType, bool expected)
+    {
+        var source = $$"""
+            using Smart.Data.Accessor.Attributes;
+
+            internal sealed class Entity
+            {
+                public int Id { get; set; }
+            }
+
+            [DataAccessor]
+            internal sealed partial class Accessor
+            {
+                [Procedure("usp_Calc")]
+                [{{attribute}}]
+                public partial {{returnType}} Calc(int input);
+            }
+            """;
+
+        var text = GeneratorTestHelper.Run(source).AllGeneratedText;
+
+        Assert.Equal(expected, text.Contains("AddReturnValueParameter(", StringComparison.Ordinal));
+    }
 }

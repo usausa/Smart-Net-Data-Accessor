@@ -31,17 +31,20 @@ internal static class ClassScanner
 
         char? assemblyMarker = null;
         NamingConvention? assemblyNaming = null;
+        string? assemblySchema = null;
         if (container.ContainingAssembly is { } assembly)
         {
             var assemblyAttributes = assembly.GetAttributes();
             assemblyMarker = ResolveBindMarker(assemblyAttributes);
             assemblyNaming = NamingAttributeHelper.Resolve(assemblyAttributes);
+            assemblySchema = SchemaAttributeHelper.Resolve(assemblyAttributes);
         }
         var classAttributes = container.GetAttributes();
         var classMarker = ResolveBindMarker(classAttributes);
         var classNaming = NamingAttributeHelper.Resolve(classAttributes);
+        var classSchema = SchemaAttributeHelper.Resolve(classAttributes);
 
-        return new ClassScan(container, ns, container.Name, accessibility, isPartial, typeMaps, profile, assemblyMarker, classMarker, assemblyNaming, classNaming);
+        return new ClassScan(container, ns, container.Name, accessibility, isPartial, typeMaps, profile, assemblyMarker, classMarker, assemblyNaming, classNaming, assemblySchema, classSchema);
     }
 
     public static IEnumerable<(MatchedMethod Method, TPayload Payload)> EnumerateMethods<TPayload>(
