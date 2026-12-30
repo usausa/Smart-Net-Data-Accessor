@@ -262,8 +262,8 @@ internal static class MethodResolver
             }
         }
 
-        // SDA1007: 同じ型に [TypeHandler] と [TypeMap] が両方あると [TypeHandler] が優先される＝[TypeMap] 既定が死ぬので警告する。
-        // SDA1007: a [TypeHandler] wins over a [TypeMap] for the same type; warn that the [TypeMap] default is dead.
+        // SDA1011: 同じ型に [TypeHandler] と [TypeMap] が両方あると [TypeHandler] が優先される＝[TypeMap] 既定が死ぬので警告する。
+        // SDA1011: a [TypeHandler] wins over a [TypeMap] for the same type; warn that the [TypeMap] default is dead.
         if ((binding.Converter is not null) && MappingAttributeHelper.TryGetTypeMap(property.Type, scope.TypeMaps, out _))
         {
             diagnostics.Add(new DiagnosticInfo(

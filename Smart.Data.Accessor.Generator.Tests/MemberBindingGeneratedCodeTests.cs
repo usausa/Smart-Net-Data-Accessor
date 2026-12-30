@@ -260,8 +260,8 @@ public sealed class MemberBindingGeneratedCodeTests
         var referenced = GeneratorTestHelper.GetDiagnostics(source, ("Accessor.Update", "update T set Value = /*@ entity.Value */'' where Id = /*@ entity.Id */0"));
         var unreferenced = GeneratorTestHelper.GetDiagnostics(source, ("Accessor.Update", "update T set Id = /*@ entity.Id */0"));
 
-        Assert.Single(referenced, static x => x.Id == "SDA0305");
-        Assert.DoesNotContain(unreferenced, static x => x.Id == "SDA0305");
+        Assert.Single(referenced, static x => x.Id == "SDA0306");
+        Assert.DoesNotContain(unreferenced, static x => x.Id == "SDA0306");
     }
 
     [Fact]

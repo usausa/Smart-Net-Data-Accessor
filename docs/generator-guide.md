@@ -38,7 +38,7 @@ A Smart.Data.Accessor method is defined by two axes:
 
 - **A-group (execution kind)** — `[Execute]` / `[ExecuteScalar]` / `[Query]` / `[QueryFirstOrDefault]` /
   `[ExecuteReader]`. This is the **generation marker and it is mandatory** (a method with only a
-  B-group attribute is an SDA0104 error).
+  B-group attribute is an SDA0106 error).
 - **B-group (command source)** — where the SQL comes from: a `.sql` file (default), `[Sql]`,
   `[DirectSql]`, `[Procedure]`, or a **QueryBuilder attribute (the extension point of this guide)**.
 
@@ -78,7 +78,7 @@ User code
    the shared `SqlEmit`). The generated names start with `__` so that they do not clash with the value
    parameters, which keep the names of the method parameters.
 3. Exclusivity and consistency are enforced by core diagnostics: the A-group requirement
-   (SDA0104), QueryBuilder × `[Procedure]`/`[DirectSql]` (SDA0107), × `[Sql]` (SDA0108), a
+   (SDA0106), QueryBuilder × `[Procedure]`/`[DirectSql]` (SDA0109), × `[Sql]` (SDA0110), a
    coexisting `.sql` file (SDA0404), duplicated QueryBuilder attributes (SDA1002).
    **Do not re-implement these on the provider side.**
 
@@ -243,7 +243,7 @@ public sealed class OracleQueryBuilderGenerator : IIncrementalGenerator
   generator and other providers emit into the same class, so **without a unique suffix the hint
   names collide** and one output silently wins. Always pass a distinct value.
 - `SourceOutput.SelectModels` keeps one of the classes whose names differ only in case. Hint names
-  ignore case, so without it the generator stops with an exception (the core reports SDA0011).
+  ignore case, so without it the generator stops with an exception (the core reports SDA0016).
 
 ### Step 3 — the ModelBuilder (transform)
 
@@ -290,7 +290,7 @@ internal static class OracleModelBuilder
   parameters with entity columns: `KeysInOrder` (key columns in `[Key(order)]` order, then by
   name; Delete / SelectSingle), `ByName` (column name, case-insensitive; Insert), `Entity` (only
   the entity; Update), `Paging` (only `[Limit]` / `[Offset]`; Select) or `None`. A parameter the
-  rule does not use is reported as SDA1015. A
+  rule does not use is reported as SDA1012. A
   parameter paired with a key takes the key's column name as its `ColumnName`; a paired parameter
   without its own `[DbType]` / `[AnsiString]` / `[SqlSize]` / `[TypeHandler]` is resolved from the
   column's attributes when the types match (ignoring `Nullable`). Emit `ColumnName` instead of

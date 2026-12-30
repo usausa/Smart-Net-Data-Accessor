@@ -255,8 +255,8 @@ internal static class AccessorModelBuilder
             });
         }
 
-        // SDA0016: Diagnose injected dependencies unused by both code and SQL.
-        // SDA0016: コードと SQL の両方で使われていない注入依存を診断する。
+        // SDA0015: Diagnose injected dependencies unused by both code and SQL.
+        // SDA0015: コードと SQL の両方で使われていない注入依存を診断する。
         var sqlKeyPrefix = model.ClassName + ".";
         foreach (var inject in model.Injects)
         {
@@ -458,8 +458,8 @@ internal static class AccessorModelBuilder
                     (attribute.ConstructorArguments[0].Value is string procName))
                 {
                     procedureName = procName;
-                    // SDA0110: Warn when the procedure name is empty.
-                    // SDA0110: プロシージャ名が空の場合は警告する。
+                    // SDA0104: Warn when the procedure name is empty.
+                    // SDA0104: プロシージャ名が空の場合は警告する。
                     if (String.IsNullOrEmpty(procName))
                     {
                         diagnostics.Add(new DiagnosticInfo(
@@ -479,8 +479,8 @@ internal static class AccessorModelBuilder
                     inlineSqlArgument = attributeSyntax?.ArgumentList?.Arguments.FirstOrDefault()?.Expression;
                     var argumentLocation = attributeSyntax?.ArgumentList?.Arguments.FirstOrDefault()?.GetLocation();
                     inlineSqlLocation = argumentLocation is not null ? LocationInfo.CreateFrom(argumentLocation) : null;
-                    // SDA0111: Warn when inline SQL is empty.
-                    // SDA0111: インライン SQL が空の場合は警告する。
+                    // SDA0105: Warn when inline SQL is empty.
+                    // SDA0105: インライン SQL が空の場合は警告する。
                     if (String.IsNullOrEmpty(sqlText))
                     {
                         diagnostics.Add(new DiagnosticInfo(
@@ -506,8 +506,8 @@ internal static class AccessorModelBuilder
 
             // 実行種別を必須とし、SQL ソースやリーダー設定との不正な組み合わせを除外する。
             // Require an execution kind and reject incompatible SQL sources or reader settings.
-            // SDA0104: A command source requires an execution kind.
-            // SDA0104: コマンドソースには実行種別が必要。
+            // SDA0106: A command source requires an execution kind.
+            // SDA0106: コマンドソースには実行種別が必要。
             if (methodType is null)
             {
                 if (isDirectSql || (procedureName is not null) || (builder is not null) || (inlineSql is not null))
@@ -520,8 +520,8 @@ internal static class AccessorModelBuilder
                 continue;
             }
 
-            // SDA0105: Execution kinds are mutually exclusive.
-            // SDA0105: 実行種別は複数指定できない。
+            // SDA0107: Execution kinds are mutually exclusive.
+            // SDA0107: 実行種別は複数指定できない。
             if (executionKindCount >= 2)
             {
                 diagnostics.Add(new DiagnosticInfo(
@@ -531,8 +531,8 @@ internal static class AccessorModelBuilder
                 continue;
             }
 
-            // SDA0106: Procedure and direct SQL are mutually exclusive.
-            // SDA0106: プロシージャと直接指定 SQL は併用できない。
+            // SDA0108: Procedure and direct SQL are mutually exclusive.
+            // SDA0108: プロシージャと直接指定 SQL は併用できない。
             if (isDirectSql && (procedureName is not null))
             {
                 diagnostics.Add(new DiagnosticInfo(
@@ -542,8 +542,8 @@ internal static class AccessorModelBuilder
                 continue;
             }
 
-            // SDA0107: A query builder cannot be combined with another command source.
-            // SDA0107: クエリビルダーと別のコマンドソースは併用できない。
+            // SDA0109: A query builder cannot be combined with another command source.
+            // SDA0109: クエリビルダーと別のコマンドソースは併用できない。
             if ((builder is not null) && (isDirectSql || (procedureName is not null)))
             {
                 diagnostics.Add(new DiagnosticInfo(
@@ -553,8 +553,8 @@ internal static class AccessorModelBuilder
                 continue;
             }
 
-            // SDA0108: Inline SQL cannot be combined with another command source.
-            // SDA0108: インライン SQL と別のコマンドソースは併用できない。
+            // SDA0110: Inline SQL cannot be combined with another command source.
+            // SDA0110: インライン SQL と別のコマンドソースは併用できない。
             if ((inlineSql is not null) && (isDirectSql || (procedureName is not null) || (builder is not null)))
             {
                 diagnostics.Add(new DiagnosticInfo(
@@ -564,8 +564,8 @@ internal static class AccessorModelBuilder
                 continue;
             }
 
-            // SDA0109: Reader behavior applies only to ExecuteReader.
-            // SDA0109: リーダーの動作指定は ExecuteReader 専用。
+            // SDA0111: Reader behavior applies only to ExecuteReader.
+            // SDA0111: リーダーの動作指定は ExecuteReader 専用。
             if ((readerBehavior is not null) && (methodType != MethodType.ExecuteReader))
             {
                 diagnostics.Add(new DiagnosticInfo(
@@ -688,8 +688,8 @@ internal static class AccessorModelBuilder
                     pocoProperties = BuildPocoProperties(diagnostics, bindingScope, (INamedTypeSymbol)x.Type, x.Name, methodNaming);
                 }
 
-                // SDA0508: /*@ arg.Member */ の最初のメンバーの候補(アクセサから参照できるフィールド・プロパティ・イベント)。
-                // SDA0508: candidates for the first member of /*@ arg.Member */ (fields / properties / events the accessor can reference).
+                // SDA0513: /*@ arg.Member */ の最初のメンバーの候補(アクセサから参照できるフィールド・プロパティ・イベント)。
+                // SDA0513: candidates for the first member of /*@ arg.Member */ (fields / properties / events the accessor can reference).
                 var memberNames = CollectMemberNames(compilation, classSymbol, x.Type);
 
                 var implicitNames = default(EquatableArray<string>);
@@ -813,8 +813,8 @@ internal static class AccessorModelBuilder
                 continue;
             }
 
-            // SDA0303 / SDA0310: Validate reader returns and report the caller's disposal responsibility.
-            // SDA0303 / SDA0310: リーダーの戻り値を検証し、呼び出し側の破棄責任を通知する。
+            // SDA0303 / SDA0311: Validate reader returns and report the caller's disposal responsibility.
+            // SDA0303 / SDA0311: リーダーの戻り値を検証し、呼び出し側の破棄責任を通知する。
             if (methodType == MethodType.ExecuteReader)
             {
                 if (!IsReaderShape(shape.Value))
@@ -832,8 +832,8 @@ internal static class AccessorModelBuilder
                     member.Name));
             }
 
-            // SDA0308: Async iterators require an [EnumeratorCancellation] parameter.
-            // SDA0308: 非同期イテレーターには [EnumeratorCancellation] 引数が必要。
+            // SDA0310: Async iterators require an [EnumeratorCancellation] parameter.
+            // SDA0310: 非同期イテレーターには [EnumeratorCancellation] 引数が必要。
             if (shape == ReturnShape.AsyncEnumerable)
             {
                 var cancellationParameter = member.Parameters.FirstOrDefault(x => x.Type.ToDisplayString() == WellKnownTypeNames.CancellationToken);
@@ -861,8 +861,8 @@ internal static class AccessorModelBuilder
                 var (columns, ctorPath) = BuildColumnInfos(diagnostics, member, mapTarget, classSymbol, profileSymbol, methodNaming);
                 queryColumns = columns;
                 useRecordPrimaryCtor = ctorPath;
-                // SDA0307: Query results require at least one mappable column.
-                // SDA0307: Query の結果にはマッピング可能な列が必要。
+                // SDA0313: Query results require at least one mappable column.
+                // SDA0313: Query の結果にはマッピング可能な列が必要。
                 if (!columns.Any(static x => !x.Ignored))
                 {
                     diagnostics.Add(new DiagnosticInfo(
@@ -872,8 +872,8 @@ internal static class AccessorModelBuilder
                         mapTarget.Name));
                     continue;
                 }
-                // SDA0315: Rows are created with the record primary constructor or a constructor callable without arguments.
-                // SDA0315: 行は、レコードの主コンストラクターか、引数なしで呼べるコンストラクターで作る。
+                // SDA0314: Rows are created with the record primary constructor or a constructor callable without arguments.
+                // SDA0314: 行は、レコードの主コンストラクターか、引数なしで呼べるコンストラクターで作る。
                 if (!IsCreatable(compilation, classSymbol, mapTarget, ctorPath))
                 {
                     diagnostics.Add(new DiagnosticInfo(
@@ -902,8 +902,8 @@ internal static class AccessorModelBuilder
             IReadOnlyList<UsingDirective> methodUsings = Array.Empty<UsingDirective>();
             string? directSqlParameterName = null;
 
-            // SDA0204: Async procedures cannot use out/ref parameters.
-            // SDA0204: 非同期プロシージャでは out/ref 引数を使えない。
+            // SDA0205: Async procedures cannot use out/ref parameters.
+            // SDA0205: 非同期プロシージャでは out/ref 引数を使えない。
             if ((procedureName is not null) && IsAsyncShape(shape.Value))
             {
                 foreach (var parameterSymbol in member.Parameters)
@@ -919,8 +919,8 @@ internal static class AccessorModelBuilder
                 }
             }
 
-            // SDA0205 / SDA0207: Validate parameter direction and ref-kind combinations.
-            // SDA0205 / SDA0207: パラメータの方向と ref 種別の組み合わせを検証する。
+            // SDA0206 / SDA0208: Validate parameter direction and ref-kind combinations.
+            // SDA0206 / SDA0208: パラメータの方向と ref 種別の組み合わせを検証する。
             var directionAllowed = (methodType is MethodType.Execute or MethodType.ExecuteScalar) || isDirectSql || (procedureName is not null);
             foreach (var parameterSymbol in member.Parameters)
             {
@@ -942,8 +942,8 @@ internal static class AccessorModelBuilder
                         parameterModel.Name));
                     continue;
                 }
-                // SDA0206: ReturnValue parameters are not supported.
-                // SDA0206: ReturnValue パラメータは使用できない。
+                // SDA0207: ReturnValue parameters are not supported.
+                // SDA0207: ReturnValue パラメータは使用できない。
                 if (parameterModel.Direction == ParameterDirectionType.ReturnValue)
                 {
                     diagnostics.Add(new DiagnosticInfo(
@@ -988,8 +988,8 @@ internal static class AccessorModelBuilder
                     (x.TypeFullName == "string"));
                 directSqlParameterName = sqlParam?.Name;
 
-                // SDA0208: The SQL source argument cannot be an output parameter.
-                // SDA0208: SQL の入力元となる引数は出力パラメータにできない。
+                // SDA0209: The SQL source argument cannot be an output parameter.
+                // SDA0209: SQL の入力元となる引数は出力パラメータにできない。
                 foreach (var parameterSymbol in member.Parameters)
                 {
                     var parameterModel = parameters.FirstOrDefault(x => x.Name == parameterSymbol.Name);
@@ -1200,8 +1200,8 @@ internal static class AccessorModelBuilder
                 (attribute.ConstructorArguments[0].Value is string pName))
             {
                 providerName = pName;
-                // SDA0014: Warn when the provider name is empty.
-                // SDA0014: プロバイダー名が空の場合は警告する。
+                // SDA0010: Warn when the provider name is empty.
+                // SDA0010: プロバイダー名が空の場合は警告する。
                 if (String.IsNullOrEmpty(pName))
                 {
                     diagnostics.Add(new DiagnosticInfo(
@@ -1216,8 +1216,8 @@ internal static class AccessorModelBuilder
             {
                 var profileAttrs = profileType.GetAttributes();
                 var hasProfile = profileAttrs.Any(x => x.AttributeClass?.ToDisplayString() == AccessorProfileAttributeName);
-                // SDA0009: The configured type must be an accessor profile.
-                // SDA0009: 設定された型はアクセサプロファイルである必要がある。
+                // SDA0011: The configured type must be an accessor profile.
+                // SDA0011: 設定された型はアクセサプロファイルである必要がある。
                 if (!hasProfile)
                 {
                     diagnostics.Add(new DiagnosticInfo(
@@ -1227,8 +1227,8 @@ internal static class AccessorModelBuilder
                         profileType.ToDisplayString()));
                 }
                 var profileHasConfig = profileAttrs.Any(x => x.AttributeClass?.ToDisplayString() == ExecuteConfigAttributeName);
-                // SDA0010: Profiles cannot refer to another profile.
-                // SDA0010: プロファイルから別のプロファイルを参照できない。
+                // SDA0013: Profiles cannot refer to another profile.
+                // SDA0013: プロファイルから別のプロファイルを参照できない。
                 if (profileHasConfig)
                 {
                     diagnostics.Add(new DiagnosticInfo(
@@ -1241,8 +1241,8 @@ internal static class AccessorModelBuilder
 
         var requiresFactory = methods.Any(x => x.ConnectionPattern == ConnectionPattern.None);
 
-        // SDA0015: Warn when no method uses the named provider.
-        // SDA0015: 指定されたプロバイダーを使うメソッドがなければ警告する。
+        // SDA0014: Warn when no method uses the named provider.
+        // SDA0014: 指定されたプロバイダーを使うメソッドがなければ警告する。
         if ((providerName is not null) && (methods.Count > 0) && !requiresFactory)
         {
             diagnostics.Add(new DiagnosticInfo(
@@ -1252,8 +1252,8 @@ internal static class AccessorModelBuilder
                 providerName));
         }
 
-        // SDA0016: Record code references; SQL references are checked later.
-        // SDA0016: コードからの参照を記録し、SQL からの参照は後で確認する。
+        // SDA0015: Record code references; SQL references are checked later.
+        // SDA0015: コードからの参照を記録し、SQL からの参照は後で確認する。
         for (var i = 0; i < injects.Count; i++)
         {
             var injectedName = injects[i].Name;
@@ -1602,8 +1602,8 @@ internal static class AccessorModelBuilder
 
     private static bool IsLikelyResolvableInjectType(INamedTypeSymbol type)
     {
-        // SDA0013: 値型や未構築のオープンジェネリックは警告する。IServiceProvider.GetService がこれらに対して通常 null を返すため。
-        // SDA0013: warn for value types or unconstructed open generics, since IServiceProvider.GetService typically returns null for these.
+        // SDA0009: 値型や未構築のオープンジェネリックは警告する。IServiceProvider.GetService がこれらに対して通常 null を返すため。
+        // SDA0009: warn for value types or unconstructed open generics, since IServiceProvider.GetService typically returns null for these.
         if (type.IsValueType)
         {
             return false;
@@ -1699,10 +1699,10 @@ internal static class AccessorModelBuilder
                     }
                     scalarName = arg.ToDisplayString(SymbolDisplayFormat.FullyQualifiedFormat);
                     // 同期スカラー分岐と同様、プリミティブ(SpecialType 集合)は elementSymbol を null に保つ：
-                    // スカラー形の誤 Query は sync/async とも SDA0301 に揃える(非マップ型のコレクション要素は SDA0307)。
+                    // スカラー形の誤 Query は sync/async とも SDA0301 に揃える(非マップ型のコレクション要素は SDA0313)。
                     // As in the sync scalar branch, primitives (the SpecialType set) keep elementSymbol null so a
                     // scalar-shaped misuse of Query reports SDA0301 in both sync and async (an unmappable collection
-                    // element reports SDA0307).
+                    // element reports SDA0313).
                     elementSymbol = arg.SpecialType == SpecialType.None ? arg as INamedTypeSymbol : null;
                     elementName = scalarName;
                     return ReturnShape.TaskScalar;
@@ -1852,8 +1852,8 @@ internal static class AccessorModelBuilder
 
         void CheckNonNullableDbNull(ITypeSymbol type, string propName, bool skipNullCheck, ConverterReadBinding? converter)
         {
-            // SDA0311: Report non-nullable reference columns that may receive DB NULL.
-            // SDA0311: DB NULL を受け取る可能性のある非 null 参照型の列を報告する。
+            // SDA0312: Report non-nullable reference columns that may receive DB NULL.
+            // SDA0312: DB NULL を受け取る可能性のある非 null 参照型の列を報告する。
             if ((converter is null) && !skipNullCheck &&
                 type.IsReferenceType && (type.NullableAnnotation == NullableAnnotation.NotAnnotated))
             {
@@ -2490,8 +2490,8 @@ internal static class AccessorModelBuilder
             return (string.Empty, null, null, Array.Empty<OutputBinding>(), Array.Empty<UsingDirective>());
         }
 
-        // SDA0504: 解析後も残った未知のプラグマ '/*!xxx */' を報告する。
-        // SDA0504: report any unknown pragmas '/*!xxx */' that survived parsing.
+        // SDA0505: 解析後も残った未知のプラグマ '/*!xxx */' を報告する。
+        // SDA0505: report any unknown pragmas '/*!xxx */' that survived parsing.
         foreach (var pragmaName in unknownPragmas)
         {
             diagnostics.Add(new DiagnosticInfo(
@@ -2501,8 +2501,8 @@ internal static class AccessorModelBuilder
                 pragmaName));
         }
 
-        // SDA0505 / SDA0506: Report unbalanced code blocks before emitting invalid C#.
-        // SDA0505 / SDA0506: 不正な C# を出力する前にコードブロックの括弧の不一致を報告する。
+        // SDA0506 / SDA0507: Report unbalanced code blocks before emitting invalid C#.
+        // SDA0506 / SDA0507: 不正な C# を出力する前にコードブロックの括弧の不一致を報告する。
         switch (NodeBuilder.CheckBraceBalance(nodes))
         {
             case NodeBuilder.BraceBalance.UnclosedBlock:
@@ -2537,8 +2537,8 @@ internal static class AccessorModelBuilder
         nodes = BindImplicitProperties(nodes, parameters, known, implicitBindings, ambiguousNames, diagnostics, methodName, location);
         var paramMap = parameters.ToDictionary(x => x.Name, x => x, StringComparer.Ordinal);
 
-        // SDA0515: An IN parameter must be a collection; expressions and accessor members are left to the compiler.
-        // SDA0515: IN のパラメータはコレクションに限る。式とアクセサのメンバーはコンパイラーに任せる。
+        // SDA0510: An IN parameter must be a collection; expressions and accessor members are left to the compiler.
+        // SDA0510: IN のパラメータはコレクションに限る。式とアクセサのメンバーはコンパイラーに任せる。
         var singleValues = nodes
             .OfType<ParameterNode>()
             .Where(x => x.IsMultiple && IsSingleValue(paramMap, x.Name))
@@ -2608,8 +2608,8 @@ internal static class AccessorModelBuilder
             }
         }
 
-        // SDA0508: 引数を根とする /*@ arg.Member */ の最初のメンバーが引数の型で確かめられなければ、出力段で問い合わせる。
-        // SDA0508: the first member of /*@ arg.Member */ not settled by the parameter type is looked up at the output stage.
+        // SDA0513: 引数を根とする /*@ arg.Member */ の最初のメンバーが引数の型で確かめられなければ、出力段で問い合わせる。
+        // SDA0513: the first member of /*@ arg.Member */ not settled by the parameter type is looked up at the output stage.
         var pendingMembers = new HashSet<string>(StringComparer.Ordinal);
         foreach (var node in nodes)
         {
@@ -2640,8 +2640,8 @@ internal static class AccessorModelBuilder
             }
         }
 
-        // SDA0510: SQL で参照されないメソッドパラメータ(Info のみ)。
-        // SDA0510: a method parameter not referenced in SQL (Info only).
+        // SDA0511: SQL で参照されないメソッドパラメータ(Info のみ)。
+        // SDA0511: a method parameter not referenced in SQL (Info only).
         var referenced = new HashSet<string>(StringComparer.Ordinal);
         foreach (var node in nodes)
         {

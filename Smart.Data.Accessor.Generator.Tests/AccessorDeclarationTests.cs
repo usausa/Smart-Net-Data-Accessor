@@ -178,7 +178,7 @@ public sealed class AccessorDeclarationTests
 
         var problems = GeneratorTestHelper.GetProblemIds(source);
 
-        Assert.Contains("SDA0011", problems);
+        Assert.Contains("SDA0016", problems);
         Assert.DoesNotContain("CS8785", problems);
         Assert.Single(problems, static x => x == "CS8795");
     }

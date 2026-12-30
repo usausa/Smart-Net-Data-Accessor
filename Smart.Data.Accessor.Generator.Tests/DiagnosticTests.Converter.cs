@@ -1,14 +1,14 @@
 namespace Smart.Data.Accessor.Generator.Tests;
 
-// Verifies the reader-side [TypeHandler<>] converter validation (SDA0304–SDA0306, SDA0309 and SDA0311) wired through
+// Verifies the reader-side [TypeHandler<>] converter validation (SDA0305–SDA0307, SDA0304 and SDA0312) wired through
 // ValueBindingResolver. Each accessor is a [Query] (backed by a SQL file) so column mapping — and
 // thus converter resolution — runs.
 public partial class DiagnosticTests
 {
     [Fact]
-    public void Sda0304ConverterNotIValueConverterEmitsDiagnostic()
+    public void Sda0305ConverterNotIValueConverterEmitsDiagnostic()
     {
-        // SDA0304: the referenced converter type does not implement IValueConverter<,>.
+        // SDA0305: the referenced converter type does not implement IValueConverter<,>.
         const string source = """
             using System.Collections.Generic;
             using Smart.Data.Accessor.Attributes;
@@ -33,13 +33,13 @@ public partial class DiagnosticTests
 
         var diagnostics = GeneratorTestHelper.GetDiagnostics(source, ("Accessor.Query", "select Value from T"));
 
-        Assert.Contains(diagnostics, x => x.Id == "SDA0304");
+        Assert.Contains(diagnostics, x => x.Id == "SDA0305");
     }
 
     [Fact]
-    public void Sda0305ConverterTClrMismatchEmitsDiagnostic()
+    public void Sda0306ConverterTClrMismatchEmitsDiagnostic()
     {
-        // SDA0305: converter TClr (int) does not match the property type (string).
+        // SDA0306: converter TClr (int) does not match the property type (string).
         const string source = """
             using System.Collections.Generic;
             using Smart.Data.Accessor.Attributes;
@@ -67,13 +67,13 @@ public partial class DiagnosticTests
 
         var diagnostics = GeneratorTestHelper.GetDiagnostics(source, ("Accessor.Query", "select Value from T"));
 
-        Assert.Contains(diagnostics, x => x.Id == "SDA0305");
+        Assert.Contains(diagnostics, x => x.Id == "SDA0306");
     }
 
     [Fact]
-    public void Sda0306ConverterStaticAbstractMissingEmitsDiagnostic()
+    public void Sda0307ConverterStaticAbstractMissingEmitsDiagnostic()
     {
-        // SDA0306: converter implements the interface only via explicit static members, so the
+        // SDA0307: converter implements the interface only via explicit static members, so the
         // generated `TConverter.FromDb(...)` call cannot bind.
         const string source = """
             using System.Collections.Generic;
@@ -102,13 +102,13 @@ public partial class DiagnosticTests
 
         var diagnostics = GeneratorTestHelper.GetDiagnostics(source, ("Accessor.Query", "select Value from T"));
 
-        Assert.Contains(diagnostics, x => x.Id == "SDA0306");
+        Assert.Contains(diagnostics, x => x.Id == "SDA0307");
     }
 
     [Fact]
-    public void Sda0309TypeHandlerDuplicatedEmitsDiagnostic()
+    public void Sda0304TypeHandlerDuplicatedEmitsDiagnostic()
     {
-        // SDA0309: more than one [TypeHandler] on the same property (first wins).
+        // SDA0304: more than one [TypeHandler] on the same property (first wins).
         const string source = """
             using System.Collections.Generic;
             using Smart.Data.Accessor.Attributes;
@@ -143,13 +143,13 @@ public partial class DiagnosticTests
 
         var diagnostics = GeneratorTestHelper.GetDiagnostics(source, ("Accessor.Query", "select Value from T"));
 
-        Assert.Contains(diagnostics, x => x.Id == "SDA0309");
+        Assert.Contains(diagnostics, x => x.Id == "SDA0304");
     }
 
     [Fact]
-    public void Sda0311NonNullableReferenceColumnReportsInfoEmitsDiagnostic()
+    public void Sda0312NonNullableReferenceColumnReportsInfoEmitsDiagnostic()
     {
-        // SDA0311 (Info): a non-nullable reference-type column may receive DB NULL.
+        // SDA0312 (Info): a non-nullable reference-type column may receive DB NULL.
         const string source = """
             using System.Collections.Generic;
             using Smart.Data.Accessor.Attributes;
@@ -169,7 +169,7 @@ public partial class DiagnosticTests
 
         var diagnostics = GeneratorTestHelper.GetDiagnostics(source, ("Accessor.Query", "select Name from T"));
 
-        Assert.Contains(diagnostics, x => x.Id == "SDA0311");
+        Assert.Contains(diagnostics, x => x.Id == "SDA0312");
     }
 
     [Fact]

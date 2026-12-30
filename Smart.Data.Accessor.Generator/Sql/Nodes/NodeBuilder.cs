@@ -30,8 +30,8 @@ internal sealed class NodeBuilder
     public enum BraceBalance
     {
         Balanced,
-        UnclosedBlock,   // SDA0505: An opening brace is not closed.
-        ExtraClose // SDA0506: A closing brace has no matching opening brace.
+        UnclosedBlock,   // SDA0506: An opening brace is not closed.
+        ExtraClose // SDA0507: A closing brace has no matching opening brace.
     }
 
     public static BraceBalance CheckBraceBalance(IReadOnlyList<NodeBase> nodes)
@@ -205,7 +205,7 @@ internal sealed class NodeBuilder
             return;
         }
 
-        // SDA0504: Unknown pragma.
+        // SDA0505: Unknown pragma.
         if (value.StartsWith("!", StringComparison.Ordinal))
         {
             var pragmaToken = value[1..];

@@ -157,7 +157,7 @@ public sealed class ImplicitPropertyGeneratedCodeTests
 
         Assert.Contains("AddInParameter(__cmd, \"@p0\", parameter.Name)", text, StringComparison.Ordinal);
         Assert.Contains("AddInParameter(__cmd, \"@p1\", Code)", text, StringComparison.Ordinal);
-        Assert.Equal(["SDA0514"], GeneratorTestHelper.GetProblemIds(source, sql));
+        Assert.Equal(["SDA0509"], GeneratorTestHelper.GetProblemIds(source, sql));
     }
 
     [Fact]
@@ -188,7 +188,7 @@ public sealed class ImplicitPropertyGeneratedCodeTests
 
         Assert.Contains("AddInParameter(__cmd, \"@p0\", parameter.Name)", text, StringComparison.Ordinal);
         Assert.Contains("AddInParameter(__cmd, \"@p1\", Clock.GetUtcNow())", text, StringComparison.Ordinal);
-        Assert.Equal(["SDA0514"], GeneratorTestHelper.GetProblemIds(source, sql));
+        Assert.Equal(["SDA0509"], GeneratorTestHelper.GetProblemIds(source, sql));
     }
 
     [Fact]
@@ -217,7 +217,7 @@ public sealed class ImplicitPropertyGeneratedCodeTests
 
         Assert.Contains("AddInParameter(__cmd, \"@p0\", version)", text, StringComparison.Ordinal);
         Assert.Contains("AddInParameter(__cmd, \"@p2\", entity.Version)", text, StringComparison.Ordinal);
-        Assert.Equal(["SDA0513"], GeneratorTestHelper.GetProblemIds(source, sql));
+        Assert.Equal(["SDA0508"], GeneratorTestHelper.GetProblemIds(source, sql));
     }
 
     [Fact]

@@ -1,10 +1,10 @@
 namespace Smart.Data.Accessor.Generator.Tests;
 
-// Phase R1 diagnostics: SDA0016 ([Inject] unreferenced), SDA0107 (QueryBuilder + [Procedure]/[DirectSql] conflict).
+// Phase R1 diagnostics: SDA0015 ([Inject] unreferenced), SDA0109 (QueryBuilder + [Procedure]/[DirectSql] conflict).
 public partial class DiagnosticTests
 {
     [Fact]
-    public void Sda0016UnreferencedInjectReportsInfoEmitsDiagnostic()
+    public void Sda0015UnreferencedInjectReportsInfoEmitsDiagnostic()
     {
         // 'svc' is injected but used in neither SQL nor code.
         const string source = """
@@ -25,13 +25,13 @@ public partial class DiagnosticTests
 
         var diagnostics = GeneratorTestHelper.GetDiagnostics(source, ("Accessor.Delete", "delete from Data"));
 
-        Assert.Contains(diagnostics, x => x.Id == "SDA0016");
+        Assert.Contains(diagnostics, x => x.Id == "SDA0015");
     }
 
     [Fact]
-    public void Sda0016ReferencedInjectEmitsNoDiagnostic()
+    public void Sda0015ReferencedInjectEmitsNoDiagnostic()
     {
-        // 'svc' is referenced in user code → no SDA0016. (CS0103 on the not-yet-generated field is
+        // 'svc' is referenced in user code → no SDA0015. (CS0103 on the not-yet-generated field is
         // irrelevant; the harness only inspects generator diagnostics.)
         const string source = """
             using Smart.Data.Accessor.Attributes;
@@ -53,11 +53,11 @@ public partial class DiagnosticTests
 
         var diagnostics = GeneratorTestHelper.GetDiagnostics(source, ("Accessor.Delete", "delete from Data"));
 
-        Assert.DoesNotContain(diagnostics, x => x.Id == "SDA0016");
+        Assert.DoesNotContain(diagnostics, x => x.Id == "SDA0015");
     }
 
     [Fact]
-    public void Sda0107QueryBuilderWithProcedureConflictsEmitsDiagnostic()
+    public void Sda0109QueryBuilderWithProcedureConflictsEmitsDiagnostic()
     {
         const string source = """
             using Smart.Data.Accessor.Attributes;
@@ -79,6 +79,6 @@ public partial class DiagnosticTests
 
         var diagnostics = GeneratorTestHelper.GetDiagnostics(source);
 
-        Assert.Contains(diagnostics, x => x.Id == "SDA0107");
+        Assert.Contains(diagnostics, x => x.Id == "SDA0109");
     }
 }

@@ -43,7 +43,7 @@ public sealed class InParameterDiagnosticTests
     {
         var diagnostics = GeneratorTestHelper.GetProblemIds(Source(parameter), ("Accessor.Delete", $"delete from T where Id in /*@ {name} */(1)"));
 
-        Assert.Equal(["SDA0515"], diagnostics.Where(static x => x != "SDA0510"));
+        Assert.Equal(["SDA0510"], diagnostics.Where(static x => x != "SDA0511"));
     }
 
     [Theory]
@@ -61,7 +61,7 @@ public sealed class InParameterDiagnosticTests
     {
         var diagnostics = GeneratorTestHelper.GetProblemIds(Source(parameter), ("Accessor.Delete", $"delete from T where Id in /*@ {name} */(1)"));
 
-        Assert.DoesNotContain(diagnostics, static x => x != "SDA0510");
+        Assert.DoesNotContain(diagnostics, static x => x != "SDA0511");
     }
 
     [Fact]
@@ -80,6 +80,6 @@ public sealed class InParameterDiagnosticTests
             }
             """;
 
-        Assert.Equal(["SDA0515"], GeneratorTestHelper.GetProblemIds(source));
+        Assert.Equal(["SDA0510"], GeneratorTestHelper.GetProblemIds(source));
     }
 }

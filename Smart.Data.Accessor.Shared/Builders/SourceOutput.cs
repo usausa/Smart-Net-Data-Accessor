@@ -10,8 +10,8 @@ using SourceGenerateHelper;
 // Collects provider query builder methods into a partial class and registers the generated source.
 internal static class SourceOutput
 {
-    // 名前の大文字小文字だけが違うクラスはファイル名が衝突するため、アクセサ本体と同じく 1 つだけを生成する(診断は SDA0011)。
-    // Classes whose names differ only in case collide in the file name, so only one is generated, as for the accessors (SDA0011 reports it).
+    // 名前の大文字小文字だけが違うクラスはファイル名が衝突するため、アクセサ本体と同じく 1 つだけを生成する(診断は SDA0016)。
+    // Classes whose names differ only in case collide in the file name, so only one is generated, as for the accessors (SDA0016 reports it).
     public static IEnumerable<TModel> SelectModels<TModel>(ImmutableArray<TModel> models, Func<TModel, (string Namespace, string ClassName)> nameSelector)
     {
         var collisions = HintNameBuilder.FindCollisions(models, GetName);

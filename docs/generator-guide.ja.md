@@ -32,7 +32,7 @@
 Smart.Data.Accessor のメソッドは 2 軸で決まる。
 
 - **A 群（実行種別）** … `[Execute]` / `[ExecuteScalar]` / `[Query]` / `[QueryFirstOrDefault]` / `[ExecuteReader]`。
-  **生成マーカーであり必須**（B 群だけのメソッドは SDA0104 Error）。
+  **生成マーカーであり必須**（B 群だけのメソッドは SDA0106 Error）。
 - **B 群（コマンドソース）** … SQL をどこから得るか。`.sql` ファイル（既定）／`[Sql]`／`[DirectSql]`／
   `[Procedure]`／**QueryBuilder 属性（本ガイドの拡張点）**。
 
@@ -66,8 +66,8 @@ Smart.Data.Accessor のメソッドは 2 軸で決まる。
    `private static void {メソッド名}__QueryBuilder(ref BuilderContext __context, <値引数>)` を生成する
    （シグネチャの開始と `var __cmd = __context.Command;` は共有 `SqlEmit` が出す）。生成する名前は、メソッドの
    引数名をそのまま使う値引数と衝突しないよう `__` で始める。
-3. 排他・整合はコア側の診断が守る：A 群必須（SDA0104）、QueryBuilder×`[Procedure]`/`[DirectSql]`
-   （SDA0107）、×`[Sql]`（SDA0108）、`.sql` ファイル併存（SDA0404）、QueryBuilder 属性の重複（SDA1002）。
+3. 排他・整合はコア側の診断が守る：A 群必須（SDA0106）、QueryBuilder×`[Procedure]`/`[DirectSql]`
+   （SDA0109）、×`[Sql]`（SDA0110）、`.sql` ファイル併存（SDA0404）、QueryBuilder 属性の重複（SDA1002）。
    **プロバイダ側で再実装しない**こと。
 
 ---
@@ -226,7 +226,7 @@ public sealed class OracleQueryBuilderGenerator : IIncrementalGenerator
 - `SourceOutput.Emit` の最終引数は **hint 名サフィックス**（`".Oracle"`）。コア Generator や他プロバイダと
   同じクラスへ同時に生成するので、**サフィックス無しだと hint 名が衝突**して片方が消える。必ず固有値を渡す。
 - `SourceOutput.SelectModels` は、名前の大文字小文字だけが違うクラスから 1 つだけを残す。hint 名は大文字小文字を
-  区別しないので、無いとジェネレータが例外で止まる（クラスの診断はコアの SDA0011）。
+  区別しないので、無いとジェネレータが例外で止まる（クラスの診断はコアの SDA0016）。
 
 ### Step 3 — ModelBuilder（transform）
 
@@ -269,7 +269,7 @@ internal static class OracleModelBuilder
 - 表の各行は、`MethodResolver` が値パラメータとエンティティの列を組にする規則 **`ParameterPairing`** も
   持つ。`KeysInOrder`（キー列を `[Key(order)]` の順に、その後ろは名前で。Delete・SelectSingle）、
   `ByName`（列名で、大小を区別しない。Insert）、`Entity`（エンティティだけ。Update）、`Paging`（`[Limit]`・
-  `[Offset]` だけ。Select）、`None` のどれか。規則が使わない引数は SDA1015 で報告する。キーと組になった引数の `ColumnName` は
+  `[Offset]` だけ。Select）、`None` のどれか。規則が使わない引数は SDA1012 で報告する。キーと組になった引数の `ColumnName` は
   キー列の名前になる。組になった引数に `[DbType]`・`[AnsiString]`・`[SqlSize]`・`[TypeHandler]` が無く、
   型が同じ（`Nullable` は見ない）なら、列の属性で解決する。SourceBuilder では組み直さず `ColumnName` を使う。
 

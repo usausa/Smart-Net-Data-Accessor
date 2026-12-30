@@ -112,7 +112,7 @@ public sealed class RecordRowGeneratedCodeTests
     {
         var diagnostics = GeneratorTestHelper.GetProblemIds(Source("Row", declaration), ("Accessor.Query", "select * from T"));
 
-        Assert.Equal(["SDA0315"], diagnostics);
+        Assert.Equal(["SDA0314"], diagnostics);
     }
 
     [Theory]

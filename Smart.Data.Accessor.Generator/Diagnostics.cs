@@ -95,29 +95,27 @@ internal static class Diagnostics
         isEnabledByDefault: true,
         customTags: DiagnosticTags.NotSuppressible);
 
-    public static DiagnosticDescriptor ExecuteConfigProfileInvalid { get; } = new(
+    public static DiagnosticDescriptor InjectTypeNotResolvable { get; } = new(
         id: "SDA0009",
+        title: "[Inject] Type may not resolve",
+        messageFormat: "[Inject] type may not resolve from IServiceProvider. class=[{0}], type=[{1}], name=[{2}]",
+        category: "Usage",
+        defaultSeverity: DiagnosticSeverity.Warning,
+        isEnabledByDefault: true);
+
+    public static DiagnosticDescriptor ProviderNameEmpty { get; } = new(
+        id: "SDA0010",
+        title: "[Provider] name is empty",
+        messageFormat: "[Provider] has an empty name. class=[{0}]",
+        category: "Usage",
+        defaultSeverity: DiagnosticSeverity.Warning,
+        isEnabledByDefault: true);
+
+    public static DiagnosticDescriptor ExecuteConfigProfileInvalid { get; } = new(
+        id: "SDA0011",
         title: "[ExecuteConfig] target is invalid",
         messageFormat: "Target type has no [AccessorProfile]. class=[{0}], type=[{1}]",
         category: "Mapping",
-        defaultSeverity: DiagnosticSeverity.Error,
-        isEnabledByDefault: true,
-        customTags: DiagnosticTags.NotSuppressible);
-
-    public static DiagnosticDescriptor ProfileCircularReference { get; } = new(
-        id: "SDA0010",
-        title: "Profile circular reference",
-        messageFormat: "Profile class also has [ExecuteConfig]. class=[{0}]",
-        category: "Mapping",
-        defaultSeverity: DiagnosticSeverity.Error,
-        isEnabledByDefault: true,
-        customTags: DiagnosticTags.NotSuppressible);
-
-    public static DiagnosticDescriptor HintNameCollision { get; } = new(
-        id: "SDA0011",
-        title: "Class name differs only in case",
-        messageFormat: "Class name differs only in case from another class, and its source is not generated. class=[{0}], other=[{1}]",
-        category: "Usage",
         defaultSeverity: DiagnosticSeverity.Error,
         isEnabledByDefault: true,
         customTags: DiagnosticTags.NotSuppressible);
@@ -130,24 +128,17 @@ internal static class Diagnostics
         defaultSeverity: DiagnosticSeverity.Warning,
         isEnabledByDefault: true);
 
-    public static DiagnosticDescriptor InjectTypeNotResolvable { get; } = new(
+    public static DiagnosticDescriptor ProfileCircularReference { get; } = new(
         id: "SDA0013",
-        title: "[Inject] Type may not resolve",
-        messageFormat: "[Inject] type may not resolve from IServiceProvider. class=[{0}], type=[{1}], name=[{2}]",
-        category: "Usage",
-        defaultSeverity: DiagnosticSeverity.Warning,
-        isEnabledByDefault: true);
-
-    public static DiagnosticDescriptor ProviderNameEmpty { get; } = new(
-        id: "SDA0014",
-        title: "[Provider] name is empty",
-        messageFormat: "[Provider] has an empty name. class=[{0}]",
-        category: "Usage",
-        defaultSeverity: DiagnosticSeverity.Warning,
-        isEnabledByDefault: true);
+        title: "Profile circular reference",
+        messageFormat: "Profile class also has [ExecuteConfig]. class=[{0}]",
+        category: "Mapping",
+        defaultSeverity: DiagnosticSeverity.Error,
+        isEnabledByDefault: true,
+        customTags: DiagnosticTags.NotSuppressible);
 
     public static DiagnosticDescriptor ProviderOnPatternAOnlyAccessor { get; } = new(
-        id: "SDA0015",
+        id: "SDA0014",
         title: "[Provider] has no effect",
         messageFormat: "[Provider] is set but there is no Pattern B method. class=[{0}], name=[{1}]",
         category: "Usage",
@@ -155,12 +146,21 @@ internal static class Diagnostics
         isEnabledByDefault: true);
 
     public static DiagnosticDescriptor InjectNotReferenced { get; } = new(
-        id: "SDA0016",
+        id: "SDA0015",
         title: "[Inject] declaration is not referenced",
         messageFormat: "[Inject] Name is never referenced. class=[{0}], name=[{1}]",
         category: "Usage",
         defaultSeverity: DiagnosticSeverity.Info,
         isEnabledByDefault: true);
+
+    public static DiagnosticDescriptor HintNameCollision { get; } = new(
+        id: "SDA0016",
+        title: "Class name differs only in case",
+        messageFormat: "Class name differs only in case from another class, and its source is not generated. class=[{0}], other=[{1}]",
+        category: "Usage",
+        defaultSeverity: DiagnosticSeverity.Error,
+        isEnabledByDefault: true,
+        customTags: DiagnosticTags.NotSuppressible);
 
     public static DiagnosticDescriptor ServiceTypeDuplicated { get; } = new(
         id: "SDA0017",
@@ -201,11 +201,27 @@ internal static class Diagnostics
         isEnabledByDefault: true,
         customTags: DiagnosticTags.NotSuppressible);
 
+    public static DiagnosticDescriptor ProcedureNameEmpty { get; } = new(
+        id: "SDA0104",
+        title: "[Procedure] name is empty",
+        messageFormat: "[Procedure] has an empty name. method=[{0}]",
+        category: "Usage",
+        defaultSeverity: DiagnosticSeverity.Warning,
+        isEnabledByDefault: true);
+
+    public static DiagnosticDescriptor SqlTextEmpty { get; } = new(
+        id: "SDA0105",
+        title: "[Sql] text is empty",
+        messageFormat: "[Sql] has an empty SQL text. method=[{0}]",
+        category: "Usage",
+        defaultSeverity: DiagnosticSeverity.Warning,
+        isEnabledByDefault: true);
+
     // 実行種別属性(A 群)は生成マーカーであり必須。コマンドソース属性(B 群)は実行種別を既定しない。
     // The execution-kind attribute (A-group) is the generation marker and mandatory; command-source
     // attributes (B-group) never default it.
     public static DiagnosticDescriptor ExecutionKindMissing { get; } = new(
-        id: "SDA0104",
+        id: "SDA0106",
         title: "Execution-kind attribute required",
         messageFormat: "Execution-kind attribute is missing. method=[{0}]",
         category: "Usage",
@@ -215,7 +231,7 @@ internal static class Diagnostics
 
     // The execution-kind attributes (A-group) are mutually exclusive.
     public static DiagnosticDescriptor ExecutionKindDuplicated { get; } = new(
-        id: "SDA0105",
+        id: "SDA0107",
         title: "Multiple execution-kind attributes",
         messageFormat: "Multiple execution-kind attributes are present. method=[{0}]",
         category: "Usage",
@@ -226,7 +242,7 @@ internal static class Diagnostics
     // [Procedure] and [DirectSql] (B-group command sources) are mutually exclusive. The QueryBuilder
     // combinations are SDA0107 (core) / SDA1002 (builder); this fills the remaining gap.
     public static DiagnosticDescriptor ProcedureDirectSqlConflict { get; } = new(
-        id: "SDA0106",
+        id: "SDA0108",
         title: "[Procedure] combined with [DirectSql]",
         messageFormat: "Command source is ambiguous. method=[{0}]",
         category: "Builder",
@@ -235,7 +251,7 @@ internal static class Diagnostics
         customTags: DiagnosticTags.NotSuppressible);
 
     public static DiagnosticDescriptor BuilderAndCommandSourceConflict { get; } = new(
-        id: "SDA0107",
+        id: "SDA0109",
         title: "Conflicting command source",
         messageFormat: "SQL source is ambiguous. method=[{0}]",
         category: "Builder",
@@ -244,7 +260,7 @@ internal static class Diagnostics
         customTags: DiagnosticTags.NotSuppressible);
 
     public static DiagnosticDescriptor SqlAndCommandSourceConflict { get; } = new(
-        id: "SDA0108",
+        id: "SDA0110",
         title: "[Sql] conflicts with command source",
         messageFormat: "[Sql] cannot be combined with another source. method=[{0}]",
         category: "Usage",
@@ -257,29 +273,13 @@ internal static class Diagnostics
     // Query-shape behaviors are fixed by design (F17, SingleResult etc.); only the reader shape lets
     // the caller control the column read order, so only it accepts a behavior opt-in.
     public static DiagnosticDescriptor ReaderBehaviorInvalidMethod { get; } = new(
-        id: "SDA0109",
+        id: "SDA0111",
         title: "[ReaderBehavior] on an invalid method",
         messageFormat: "[ReaderBehavior] needs [ExecuteReader]. method=[{0}]",
         category: "Usage",
         defaultSeverity: DiagnosticSeverity.Error,
         isEnabledByDefault: true,
         customTags: DiagnosticTags.NotSuppressible);
-
-    public static DiagnosticDescriptor ProcedureNameEmpty { get; } = new(
-        id: "SDA0110",
-        title: "[Procedure] name is empty",
-        messageFormat: "[Procedure] has an empty name. method=[{0}]",
-        category: "Usage",
-        defaultSeverity: DiagnosticSeverity.Warning,
-        isEnabledByDefault: true);
-
-    public static DiagnosticDescriptor SqlTextEmpty { get; } = new(
-        id: "SDA0111",
-        title: "[Sql] text is empty",
-        messageFormat: "[Sql] has an empty SQL text. method=[{0}]",
-        category: "Usage",
-        defaultSeverity: DiagnosticSeverity.Warning,
-        isEnabledByDefault: true);
 
     // ==================================================================
     // SDA02xx — parameter / direction
@@ -303,8 +303,16 @@ internal static class Diagnostics
         isEnabledByDefault: true,
         customTags: DiagnosticTags.NotSuppressible);
 
-    public static DiagnosticDescriptor DbTypeAttributeConflict { get; } = new(
+    public static DiagnosticDescriptor DbTypeProviderEnumNotWhitelisted { get; } = new(
         id: "SDA0203",
+        title: "TEnum is not whitelisted",
+        messageFormat: "[DbType<{2}>] TEnum is not in the provider whitelist. method=[{0}], parameter=[{1}]",
+        category: "Usage",
+        defaultSeverity: DiagnosticSeverity.Warning,
+        isEnabledByDefault: true);
+
+    public static DiagnosticDescriptor DbTypeAttributeConflict { get; } = new(
+        id: "SDA0204",
         title: "Conflicting [DbType] attributes",
         messageFormat: "[DbType] and [DbType<TEnum>] conflict. method=[{0}], parameter=[{1}]",
         category: "Usage",
@@ -313,7 +321,7 @@ internal static class Diagnostics
         customTags: DiagnosticTags.NotSuppressible);
 
     public static DiagnosticDescriptor AsyncProcedureRefParam { get; } = new(
-        id: "SDA0204",
+        id: "SDA0205",
         title: "async [Procedure] with out/ref parameter",
         messageFormat: "async [Procedure] cannot use out/ref. method=[{0}], parameter=[{1}]",
         category: "Usage",
@@ -322,7 +330,7 @@ internal static class Diagnostics
         customTags: DiagnosticTags.NotSuppressible);
 
     public static DiagnosticDescriptor DirectionOnUnsupportedMethod { get; } = new(
-        id: "SDA0205",
+        id: "SDA0206",
         title: "[Direction] on unsupported method",
         messageFormat: "Method kind does not support [Direction]. method=[{0}], parameter=[{1}]",
         category: "Usage",
@@ -331,7 +339,7 @@ internal static class Diagnostics
         customTags: DiagnosticTags.NotSuppressible);
 
     public static DiagnosticDescriptor ReturnValueDirectionNotAllowed { get; } = new(
-        id: "SDA0206",
+        id: "SDA0207",
         title: "[Direction(ReturnValue)] not supported",
         messageFormat: "[Direction(ReturnValue)] is not supported. method=[{0}], parameter=[{1}]",
         category: "Usage",
@@ -340,7 +348,7 @@ internal static class Diagnostics
         customTags: DiagnosticTags.NotSuppressible);
 
     public static DiagnosticDescriptor DirectionRefKindMismatch { get; } = new(
-        id: "SDA0207",
+        id: "SDA0208",
         title: "[Direction] conflicts with the modifier",
         messageFormat: "[Direction({2})] conflicts with '{3}'. method=[{0}], parameter=[{1}]",
         category: "Usage",
@@ -349,7 +357,7 @@ internal static class Diagnostics
         customTags: DiagnosticTags.NotSuppressible);
 
     public static DiagnosticDescriptor DirectSqlCommandTextDirection { get; } = new(
-        id: "SDA0208",
+        id: "SDA0209",
         title: "[Direction] on command-text parameter",
         messageFormat: "[Direction] is not allowed here. method=[{0}], parameter=[{1}]",
         category: "Usage",
@@ -357,20 +365,12 @@ internal static class Diagnostics
         isEnabledByDefault: true,
         customTags: DiagnosticTags.NotSuppressible);
 
-    public static DiagnosticDescriptor DbTypeProviderEnumNotWhitelisted { get; } = new(
-        id: "SDA0209",
-        title: "TEnum is not whitelisted",
-        messageFormat: "[DbType<{2}>] TEnum is not in the provider whitelist. method=[{0}], parameter=[{1}]",
-        category: "Usage",
-        defaultSeverity: DiagnosticSeverity.Warning,
-        isEnabledByDefault: true);
-
     // ==================================================================
     // SDA03xx — return shape / mapping / converter
     //
     // Mapping / converter validation is wired by ValueBindingResolver, invoked from
     // AccessorModelBuilder.BuildColumnInfos. Roslyn surfaces `static abstract` interface members as
-    // IsAbstract && IsStatic; SDA0306 instead checks that the converter exposes accessible static
+    // IsAbstract && IsStatic; SDA0307 instead checks that the converter exposes accessible static
     // FromDb/ToDb (implicit interface implementation) so `TConverter.FromDb(...)` binds.
     // ==================================================================
 
@@ -401,8 +401,16 @@ internal static class Diagnostics
         isEnabledByDefault: true,
         customTags: DiagnosticTags.NotSuppressible);
 
-    public static DiagnosticDescriptor ConverterNotIValueConverter { get; } = new(
+    public static DiagnosticDescriptor TypeHandlerDuplicated { get; } = new(
         id: "SDA0304",
+        title: "Multiple [TypeHandler] on same property",
+        messageFormat: "Only one [TypeHandler<>] is honored. method=[{0}], property=[{1}]",
+        category: "Mapping",
+        defaultSeverity: DiagnosticSeverity.Warning,
+        isEnabledByDefault: true);
+
+    public static DiagnosticDescriptor ConverterNotIValueConverter { get; } = new(
+        id: "SDA0305",
         title: "Invalid converter type",
         messageFormat: "Type does not implement IValueConverter<,>. method=[{0}], type=[{1}]",
         category: "Mapping",
@@ -411,7 +419,7 @@ internal static class Diagnostics
         customTags: DiagnosticTags.NotSuppressible);
 
     public static DiagnosticDescriptor ConverterTClrMismatch { get; } = new(
-        id: "SDA0305",
+        id: "SDA0306",
         title: "Converter TClr mismatch",
         messageFormat: "Converter TClr does not match the property. method=[{0}], property=[{1}]",
         category: "Mapping",
@@ -420,7 +428,7 @@ internal static class Diagnostics
         customTags: DiagnosticTags.NotSuppressible);
 
     public static DiagnosticDescriptor ConverterStaticAbstractMissing { get; } = new(
-        id: "SDA0306",
+        id: "SDA0307",
         title: "Converter implementation is missing",
         messageFormat: "Static FromDb/ToDb implementation is missing. method=[{0}], type=[{1}]",
         category: "Mapping",
@@ -428,59 +436,8 @@ internal static class Diagnostics
         isEnabledByDefault: true,
         customTags: DiagnosticTags.NotSuppressible);
 
-    public static DiagnosticDescriptor QueryElementHasNoMappableColumns { get; } = new(
-        id: "SDA0307",
-        title: "No mappable columns",
-        messageFormat: "Query element type has no mappable column. method=[{0}], type=[{1}]",
-        category: "Mapping",
-        defaultSeverity: DiagnosticSeverity.Error,
-        isEnabledByDefault: true,
-        customTags: DiagnosticTags.NotSuppressible);
-
-    public static DiagnosticDescriptor AsyncEnumerableMissingEnumeratorCancellation { get; } = new(
-        id: "SDA0308",
-        title: "Missing [EnumeratorCancellation]",
-        messageFormat: "[EnumeratorCancellation] is missing. method=[{0}]",
-        category: "Usage",
-        defaultSeverity: DiagnosticSeverity.Warning,
-        isEnabledByDefault: true);
-
-    public static DiagnosticDescriptor TypeHandlerDuplicated { get; } = new(
-        id: "SDA0309",
-        title: "Multiple [TypeHandler] on same property",
-        messageFormat: "Only one [TypeHandler<>] is honored. method=[{0}], property=[{1}]",
-        category: "Mapping",
-        defaultSeverity: DiagnosticSeverity.Warning,
-        isEnabledByDefault: true);
-
-    public static DiagnosticDescriptor ExecuteReaderRequiresUsing { get; } = new(
-        id: "SDA0310",
-        title: "[ExecuteReader] result needs disposal",
-        messageFormat: "[ExecuteReader] result must be disposed by the caller. method=[{0}]",
-        category: "Usage",
-        defaultSeverity: DiagnosticSeverity.Info,
-        isEnabledByDefault: true);
-
-    public static DiagnosticDescriptor NonNullableDbNull { get; } = new(
-        id: "SDA0311",
-        title: "Non-nullable property may get NULL",
-        messageFormat: "Non-nullable property may receive DB NULL. method=[{0}], property=[{1}]",
-        category: "Mapping",
-        // Info: advisory only. As a warning it would fire on nearly every non-nullable
-        // reference-type column and conflict with the project's zero-warning policy.
-        defaultSeverity: DiagnosticSeverity.Info,
-        isEnabledByDefault: true);
-
-    public static DiagnosticDescriptor RecordPrimaryConstructorPath { get; } = new(
-        id: "SDA0312",
-        title: "Record mapped via primary constructor",
-        messageFormat: "Entity record uses positional binding. method=[{0}], type=[{1}]",
-        category: "Mapping",
-        defaultSeverity: DiagnosticSeverity.Info,
-        isEnabledByDefault: true);
-
     public static DiagnosticDescriptor QueryFirstOrDefaultReturnsCollection { get; } = new(
-        id: "SDA0313",
+        id: "SDA0308",
         title: "[QueryFirstOrDefault] returns a collection",
         messageFormat: "[QueryFirstOrDefault] must return a single row. method=[{0}], type=[{1}]",
         category: "Usage",
@@ -489,21 +446,64 @@ internal static class Diagnostics
         customTags: DiagnosticTags.NotSuppressible);
 
     public static DiagnosticDescriptor QueryFirstOrDefaultReturnsNonNullable { get; } = new(
-        id: "SDA0314",
+        id: "SDA0309",
         title: "[QueryFirstOrDefault] return type is not nullable",
         messageFormat: "[QueryFirstOrDefault] returns null when no row matches. method=[{0}], type=[{1}]",
         category: "Usage",
         defaultSeverity: DiagnosticSeverity.Warning,
         isEnabledByDefault: true);
 
+    public static DiagnosticDescriptor AsyncEnumerableMissingEnumeratorCancellation { get; } = new(
+        id: "SDA0310",
+        title: "Missing [EnumeratorCancellation]",
+        messageFormat: "[EnumeratorCancellation] is missing. method=[{0}]",
+        category: "Usage",
+        defaultSeverity: DiagnosticSeverity.Warning,
+        isEnabledByDefault: true);
+
+    public static DiagnosticDescriptor ExecuteReaderRequiresUsing { get; } = new(
+        id: "SDA0311",
+        title: "[ExecuteReader] result needs disposal",
+        messageFormat: "[ExecuteReader] result must be disposed by the caller. method=[{0}]",
+        category: "Usage",
+        defaultSeverity: DiagnosticSeverity.Info,
+        isEnabledByDefault: true);
+
+    public static DiagnosticDescriptor NonNullableDbNull { get; } = new(
+        id: "SDA0312",
+        title: "Non-nullable property may get NULL",
+        messageFormat: "Non-nullable property may receive DB NULL. method=[{0}], property=[{1}]",
+        category: "Mapping",
+        // Info: advisory only. As a warning it would fire on nearly every non-nullable
+        // reference-type column and conflict with the project's zero-warning policy.
+        defaultSeverity: DiagnosticSeverity.Info,
+        isEnabledByDefault: true);
+
+    public static DiagnosticDescriptor QueryElementHasNoMappableColumns { get; } = new(
+        id: "SDA0313",
+        title: "No mappable columns",
+        messageFormat: "Query element type has no mappable column. method=[{0}], type=[{1}]",
+        category: "Mapping",
+        defaultSeverity: DiagnosticSeverity.Error,
+        isEnabledByDefault: true,
+        customTags: DiagnosticTags.NotSuppressible);
+
     public static DiagnosticDescriptor QueryElementNotCreatable { get; } = new(
-        id: "SDA0315",
+        id: "SDA0314",
         title: "Query element type cannot be created",
         messageFormat: "Query element type cannot be created. method=[{0}], type=[{1}]",
         category: "Usage",
         defaultSeverity: DiagnosticSeverity.Error,
         isEnabledByDefault: true,
         customTags: DiagnosticTags.NotSuppressible);
+
+    public static DiagnosticDescriptor RecordPrimaryConstructorPath { get; } = new(
+        id: "SDA0315",
+        title: "Record mapped via primary constructor",
+        messageFormat: "Entity record uses positional binding. method=[{0}], type=[{1}]",
+        category: "Mapping",
+        defaultSeverity: DiagnosticSeverity.Info,
+        isEnabledByDefault: true);
 
     // ==================================================================
     // SDA04xx — SQL-file resolution
@@ -567,8 +567,16 @@ internal static class Diagnostics
     // SDA05xx — 2-way SQL parse
     // ==================================================================
 
-    public static DiagnosticDescriptor SqlCommentNotClosed { get; } = new(
+    public static DiagnosticDescriptor SqlEmpty { get; } = new(
         id: "SDA0501",
+        title: "SQL is empty",
+        messageFormat: "SQL text is empty. method=[{0}]",
+        category: "Sql",
+        defaultSeverity: DiagnosticSeverity.Warning,
+        isEnabledByDefault: true);
+
+    public static DiagnosticDescriptor SqlCommentNotClosed { get; } = new(
+        id: "SDA0502",
         title: "SQL comment is not closed",
         messageFormat: "A SQL comment is not closed. method=[{0}]",
         category: "Sql",
@@ -577,7 +585,7 @@ internal static class Diagnostics
         customTags: DiagnosticTags.NotSuppressible);
 
     public static DiagnosticDescriptor SqlQuoteNotClosed { get; } = new(
-        id: "SDA0502",
+        id: "SDA0503",
         title: "SQL quote is not closed",
         messageFormat: "A SQL string literal quote is not closed. method=[{0}]",
         category: "Sql",
@@ -586,7 +594,7 @@ internal static class Diagnostics
         customTags: DiagnosticTags.NotSuppressible);
 
     public static DiagnosticDescriptor SqlTokenizeFailed { get; } = new(
-        id: "SDA0503",
+        id: "SDA0504",
         title: "Failed to tokenize SQL",
         messageFormat: "SQL could not be tokenized. method=[{0}], detail=[{1}]",
         category: "Sql",
@@ -595,7 +603,7 @@ internal static class Diagnostics
         customTags: DiagnosticTags.NotSuppressible);
 
     public static DiagnosticDescriptor SqlUnknownPragma { get; } = new(
-        id: "SDA0504",
+        id: "SDA0505",
         title: "Unknown SQL pragma",
         messageFormat: "Unknown SQL pragma '/*!{1} */'. method=[{0}]",
         category: "Sql",
@@ -604,7 +612,7 @@ internal static class Diagnostics
         customTags: DiagnosticTags.NotSuppressible);
 
     public static DiagnosticDescriptor SqlCodeBlockBraceUnclosed { get; } = new(
-        id: "SDA0505",
+        id: "SDA0506",
         title: "SQL code block has an unclosed brace",
         messageFormat: "Code block has an unclosed brace. method=[{0}]",
         category: "Sql",
@@ -613,7 +621,7 @@ internal static class Diagnostics
         customTags: DiagnosticTags.NotSuppressible);
 
     public static DiagnosticDescriptor SqlCodeBlockBraceExtraClose { get; } = new(
-        id: "SDA0506",
+        id: "SDA0507",
         title: "SQL code block has an extra brace",
         messageFormat: "Code block has an unmatched closing brace. method=[{0}]",
         category: "Sql",
@@ -621,8 +629,41 @@ internal static class Diagnostics
         isEnabledByDefault: true,
         customTags: DiagnosticTags.NotSuppressible);
 
+    public static DiagnosticDescriptor ImplicitPropertyCaseConflict { get; } = new(
+        id: "SDA0508",
+        title: "SQL parameter differs only in case from another name",
+        messageFormat: "SQL parameter binds a property of a method parameter, and differs only in case from another name. method=[{0}], parameter=[{1}], argument=[{2}], name=[{3}]",
+        category: "Sql",
+        defaultSeverity: DiagnosticSeverity.Warning,
+        isEnabledByDefault: true);
+
+    public static DiagnosticDescriptor ImplicitPropertyHiddenByMember { get; } = new(
+        id: "SDA0509",
+        title: "SQL parameter binds a member instead of a property",
+        messageFormat: "SQL parameter binds a member of the accessor, and a method parameter also has a property of that name. method=[{0}], parameter=[{1}], argument=[{2}]",
+        category: "Sql",
+        defaultSeverity: DiagnosticSeverity.Warning,
+        isEnabledByDefault: true);
+
+    public static DiagnosticDescriptor InParameterNotCollection { get; } = new(
+        id: "SDA0510",
+        title: "SQL IN parameter is not a collection",
+        messageFormat: "SQL IN parameter is not a collection of values. method=[{0}], parameter=[{1}]",
+        category: "Sql",
+        defaultSeverity: DiagnosticSeverity.Error,
+        isEnabledByDefault: true,
+        customTags: DiagnosticTags.NotSuppressible);
+
+    public static DiagnosticDescriptor UnusedMethodParameter { get; } = new(
+        id: "SDA0511",
+        title: "Method parameter is unused in SQL",
+        messageFormat: "Method parameter is never used in SQL. method=[{0}], parameter=[{1}]",
+        category: "Sql",
+        defaultSeverity: DiagnosticSeverity.Info,
+        isEnabledByDefault: true);
+
     public static DiagnosticDescriptor UndefinedSqlParameter { get; } = new(
-        id: "SDA0507",
+        id: "SDA0512",
         title: "Undefined SQL parameter",
         messageFormat: "SQL parameter is neither a method parameter nor a name the accessor can reference, and the method gets no implementation. method=[{0}], parameter=[{1}]",
         category: "Sql",
@@ -631,7 +672,7 @@ internal static class Diagnostics
         customTags: DiagnosticTags.NotSuppressible);
 
     public static DiagnosticDescriptor SqlPropertyNotFound { get; } = new(
-        id: "SDA0508",
+        id: "SDA0513",
         title: "SQL member is not found",
         messageFormat: "Referenced member is not found, and the method gets no implementation. method=[{0}], parameter=[{1}], member=[{2}], type=[{3}]",
         category: "Sql",
@@ -639,24 +680,8 @@ internal static class Diagnostics
         isEnabledByDefault: true,
         customTags: DiagnosticTags.NotSuppressible);
 
-    public static DiagnosticDescriptor SqlEmpty { get; } = new(
-        id: "SDA0509",
-        title: "SQL is empty",
-        messageFormat: "SQL text is empty. method=[{0}]",
-        category: "Sql",
-        defaultSeverity: DiagnosticSeverity.Warning,
-        isEnabledByDefault: true);
-
-    public static DiagnosticDescriptor UnusedMethodParameter { get; } = new(
-        id: "SDA0510",
-        title: "Method parameter is unused in SQL",
-        messageFormat: "Method parameter is never used in SQL. method=[{0}], parameter=[{1}]",
-        category: "Sql",
-        defaultSeverity: DiagnosticSeverity.Info,
-        isEnabledByDefault: true);
-
     public static DiagnosticDescriptor ImplicitPropertyAmbiguous { get; } = new(
-        id: "SDA0511",
+        id: "SDA0514",
         title: "SQL parameter is ambiguous",
         messageFormat: "SQL parameter matches a property of more than one method parameter, and the method gets no implementation. method=[{0}], parameter=[{1}], candidates=[{2}]",
         category: "Sql",
@@ -665,34 +690,9 @@ internal static class Diagnostics
         customTags: DiagnosticTags.NotSuppressible);
 
     public static DiagnosticDescriptor ImplicitPropertyConflictsWithPragma { get; } = new(
-        id: "SDA0512",
+        id: "SDA0515",
         title: "SQL parameter conflicts with a pragma",
         messageFormat: "SQL parameter matches both a property of a method parameter and a name imported by a pragma, and the method gets no implementation. method=[{0}], parameter=[{1}], argument=[{2}]",
-        category: "Sql",
-        defaultSeverity: DiagnosticSeverity.Error,
-        isEnabledByDefault: true,
-        customTags: DiagnosticTags.NotSuppressible);
-
-    public static DiagnosticDescriptor ImplicitPropertyCaseConflict { get; } = new(
-        id: "SDA0513",
-        title: "SQL parameter differs only in case from another name",
-        messageFormat: "SQL parameter binds a property of a method parameter, and differs only in case from another name. method=[{0}], parameter=[{1}], argument=[{2}], name=[{3}]",
-        category: "Sql",
-        defaultSeverity: DiagnosticSeverity.Warning,
-        isEnabledByDefault: true);
-
-    public static DiagnosticDescriptor ImplicitPropertyHiddenByMember { get; } = new(
-        id: "SDA0514",
-        title: "SQL parameter binds a member instead of a property",
-        messageFormat: "SQL parameter binds a member of the accessor, and a method parameter also has a property of that name. method=[{0}], parameter=[{1}], argument=[{2}]",
-        category: "Sql",
-        defaultSeverity: DiagnosticSeverity.Warning,
-        isEnabledByDefault: true);
-
-    public static DiagnosticDescriptor InParameterNotCollection { get; } = new(
-        id: "SDA0515",
-        title: "SQL IN parameter is not a collection",
-        messageFormat: "SQL IN parameter is not a collection of values. method=[{0}], parameter=[{1}]",
         category: "Sql",
         defaultSeverity: DiagnosticSeverity.Error,
         isEnabledByDefault: true,

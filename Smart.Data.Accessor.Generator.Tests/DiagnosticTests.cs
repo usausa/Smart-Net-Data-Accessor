@@ -77,8 +77,8 @@ public partial class DiagnosticTests
     [Fact]
     public void Sda0406SqlNotFoundWhenNoSqlAndNoBuilderEmitsDiagnostic()
     {
-        // 要素型はマッピング可能にしておく(int だと SDA0307 が先に発火して SQL 解決に到達しない)。
-        // Keep the element type mappable (an int element would fire SDA0307 before SQL resolution is reached).
+        // 要素型はマッピング可能にしておく(int だと SDA0313 が先に発火して SQL 解決に到達しない)。
+        // Keep the element type mappable (an int element would fire SDA0313 before SQL resolution is reached).
         const string source = """
             using System.Collections.Generic;
             using Smart.Data.Accessor.Attributes;
@@ -99,7 +99,7 @@ public partial class DiagnosticTests
     }
 
     [Fact]
-    public void Sda0509SqlEmptyWhenSqlFileBlankEmitsDiagnostic()
+    public void Sda0501SqlEmptyWhenSqlFileBlankEmitsDiagnostic()
     {
         const string source = """
             using Smart.Data.Accessor.Attributes;
@@ -114,13 +114,13 @@ public partial class DiagnosticTests
 
         var diagnostics = GeneratorTestHelper.GetDiagnostics(source, ("Accessor.Delete", "   "));
 
-        Assert.Contains(diagnostics, x => x.Id == "SDA0509");
+        Assert.Contains(diagnostics, x => x.Id == "SDA0501");
     }
 
     [Fact]
-    public void Sda0501SqlCommentNotClosedWhenBlockCommentUnterminatedEmitsDiagnostic()
+    public void Sda0502SqlCommentNotClosedWhenBlockCommentUnterminatedEmitsDiagnostic()
     {
-        // SqlTokenizer throws SqlTokenizerException(CommentNotClosed); BuildSqlEmitCode catches it → SDA0501.
+        // SqlTokenizer throws SqlTokenizerException(CommentNotClosed); BuildSqlEmitCode catches it → SDA0502.
         const string source = """
             using Smart.Data.Accessor.Attributes;
 
@@ -134,13 +134,13 @@ public partial class DiagnosticTests
 
         var diagnostics = GeneratorTestHelper.GetDiagnostics(source, ("Accessor.Delete", "delete from Data /* oops"));
 
-        Assert.Contains(diagnostics, x => x.Id == "SDA0501");
+        Assert.Contains(diagnostics, x => x.Id == "SDA0502");
     }
 
     [Fact]
-    public void Sda0502SqlQuoteNotClosedWhenStringLiteralUnterminatedEmitsDiagnostic()
+    public void Sda0503SqlQuoteNotClosedWhenStringLiteralUnterminatedEmitsDiagnostic()
     {
-        // SqlTokenizer throws SqlTokenizerException(QuoteNotClosed); BuildSqlEmitCode catches it → SDA0502.
+        // SqlTokenizer throws SqlTokenizerException(QuoteNotClosed); BuildSqlEmitCode catches it → SDA0503.
         const string source = """
             using Smart.Data.Accessor.Attributes;
 
@@ -154,7 +154,7 @@ public partial class DiagnosticTests
 
         var diagnostics = GeneratorTestHelper.GetDiagnostics(source, ("Accessor.Delete", "delete from Data where Name = 'oops"));
 
-        Assert.Contains(diagnostics, x => x.Id == "SDA0502");
+        Assert.Contains(diagnostics, x => x.Id == "SDA0503");
     }
 
     [Fact]
@@ -292,12 +292,12 @@ public partial class DiagnosticTests
     }
 
     [Fact]
-    public void Sda0307QueryElementHasNoMappableColumnsEmitsDiagnostic()
+    public void Sda0313QueryElementHasNoMappableColumnsEmitsDiagnostic()
     {
         // [Query] の要素型にマッピング可能な列(public settable/init プロパティ・record 主 ctor 引数)が無い場合は
-        // SDA0307 で弾く(旧来は生成コードが未定義参照 CS0103 で壊れていた)。
+        // SDA0313 で弾く(旧来は生成コードが未定義参照 CS0103 で壊れていた)。
         // A [Query] element type with no mappable columns (public settable/init property or record primary-ctor
-        // parameter) is rejected with SDA0307 (previously the generated code broke with undefined references, CS0103).
+        // parameter) is rejected with SDA0313 (previously the generated code broke with undefined references, CS0103).
         const string source = """
             using System.Collections.Generic;
             using System.Data.Common;
@@ -313,16 +313,16 @@ public partial class DiagnosticTests
 
         var diagnostics = GeneratorTestHelper.GetDiagnostics(source, ("Accessor.List", "select Name from Data"));
 
-        Assert.Contains(diagnostics, x => x.Id == "SDA0307");
+        Assert.Contains(diagnostics, x => x.Id == "SDA0313");
     }
 
     [Fact]
     public void Sda0301QueryScalarPrimitiveReportsUnsupportedReturnInBothSyncAndAsyncEmitsNoDiagnostic()
     {
         // スカラー形(単一プリミティブ)の誤 Query は sync/async とも SDA0301 に揃える([ExecuteScalar] を使うべきケース)。
-        // SDA0307 はコレクション要素が非マップ型の場合に限る。
+        // SDA0313 はコレクション要素が非マップ型の場合に限る。
         // A scalar-shaped misuse of Query (single primitive) reports SDA0301 in both sync and async (the user should
-        // use [ExecuteScalar]); SDA0307 is reserved for an unmappable collection element.
+        // use [ExecuteScalar]); SDA0313 is reserved for an unmappable collection element.
         const string source = """
             using System.Threading.Tasks;
             using System.Data.Common;
@@ -346,7 +346,7 @@ public partial class DiagnosticTests
             ("Accessor.GetAsync", "select Name from Data"));
 
         Assert.Equal(2, diagnostics.Count(x => x.Id == "SDA0301"));
-        Assert.DoesNotContain(diagnostics, x => x.Id == "SDA0307");
+        Assert.DoesNotContain(diagnostics, x => x.Id == "SDA0313");
     }
 
     [Fact]
@@ -395,9 +395,9 @@ public partial class DiagnosticTests
     }
 
     [Fact]
-    public void Sda0105ExecutionKindDuplicatedEmitsDiagnostic()
+    public void Sda0107ExecutionKindDuplicatedEmitsDiagnostic()
     {
-        // SDA0105: [Execute] and [Query] (both A-group) on the same method are mutually exclusive.
+        // SDA0107: [Execute] and [Query] (both A-group) on the same method are mutually exclusive.
         const string source = """
             using System.Collections.Generic;
             using Smart.Data.Accessor.Attributes;
@@ -418,13 +418,13 @@ public partial class DiagnosticTests
 
         var diagnostics = GeneratorTestHelper.GetDiagnostics(source, ("Accessor.Go", "select Id from T"));
 
-        Assert.Contains(diagnostics, x => x.Id == "SDA0105");
+        Assert.Contains(diagnostics, x => x.Id == "SDA0107");
     }
 
     [Fact]
-    public void Sda0106ProcedureDirectSqlConflictEmitsDiagnostic()
+    public void Sda0108ProcedureDirectSqlConflictEmitsDiagnostic()
     {
-        // SDA0106: [Procedure] and [DirectSql] (both B-group command sources) are mutually exclusive.
+        // SDA0108: [Procedure] and [DirectSql] (both B-group command sources) are mutually exclusive.
         const string source = """
             using Smart.Data.Accessor.Attributes;
 
@@ -440,14 +440,14 @@ public partial class DiagnosticTests
 
         var diagnostics = GeneratorTestHelper.GetDiagnostics(source);
 
-        Assert.Contains(diagnostics, x => x.Id == "SDA0106");
+        Assert.Contains(diagnostics, x => x.Id == "SDA0108");
     }
 
     [Fact]
-    public void Sda0108SqlAndCommandSourceConflictEmitsDiagnostic()
+    public void Sda0110SqlAndCommandSourceConflictEmitsDiagnostic()
     {
-        // SDA0108: [Sql] は他のコマンドソース([DirectSql] / [Procedure] / QueryBuilder 属性)と併用できない。
-        // SDA0108: [Sql] cannot be combined with another command source ([DirectSql] / [Procedure] / QueryBuilder).
+        // SDA0110: [Sql] は他のコマンドソース([DirectSql] / [Procedure] / QueryBuilder 属性)と併用できない。
+        // SDA0110: [Sql] cannot be combined with another command source ([DirectSql] / [Procedure] / QueryBuilder).
         const string source = """
             using System.Data.Common;
             using Smart.Data.Accessor.Attributes;
@@ -476,15 +476,15 @@ public partial class DiagnosticTests
 
         var diagnostics = GeneratorTestHelper.GetDiagnostics(source);
 
-        Assert.Equal(3, diagnostics.Count(x => x.Id == "SDA0108"));
+        Assert.Equal(3, diagnostics.Count(x => x.Id == "SDA0110"));
     }
 
     [Fact]
-    public void Sda0104ExecutionKindMissingForCommandSourceAttributesEmitsDiagnostic()
+    public void Sda0106ExecutionKindMissingForCommandSourceAttributesEmitsDiagnostic()
     {
-        // SDA0104: 実行種別属性(A 群)は生成マーカーであり必須。B 群(ソース)属性は実行種別を既定しない
+        // SDA0106: 実行種別属性(A 群)は生成マーカーであり必須。B 群(ソース)属性は実行種別を既定しない
         // (旧仕様の [Procedure]/[DirectSql] → Execute 既定は撤回)。
-        // SDA0104: the execution-kind attribute (A-group) is the generation marker and mandatory; source
+        // SDA0106: the execution-kind attribute (A-group) is the generation marker and mandatory; source
         // attributes never default it (the former [Procedure]/[DirectSql] → Execute default is withdrawn).
         const string source = """
             using System.Data.Common;
@@ -511,14 +511,14 @@ public partial class DiagnosticTests
 
         var diagnostics = GeneratorTestHelper.GetDiagnostics(source);
 
-        Assert.Equal(4, diagnostics.Count(x => x.Id == "SDA0104"));
+        Assert.Equal(4, diagnostics.Count(x => x.Id == "SDA0106"));
     }
 
     [Fact]
-    public void Sda0111SqlTextEmptyEmitsDiagnostic()
+    public void Sda0105SqlTextEmptyEmitsDiagnostic()
     {
-        // SDA0111: [Sql("")] テキストが空 → 警告。
-        // SDA0111: [Sql("")] empty SQL text -> warning.
+        // SDA0105: [Sql("")] テキストが空 → 警告。
+        // SDA0105: [Sql("")] empty SQL text -> warning.
         const string source = """
             using System.Data.Common;
             using Smart.Data.Accessor.Attributes;
@@ -534,7 +534,7 @@ public partial class DiagnosticTests
 
         var diagnostics = GeneratorTestHelper.GetDiagnostics(source);
 
-        Assert.Contains(diagnostics, x => x.Id == "SDA0111");
+        Assert.Contains(diagnostics, x => x.Id == "SDA0105");
     }
 
     [Fact]
@@ -591,11 +591,11 @@ public partial class DiagnosticTests
     }
 
     [Fact]
-    public void Sda0501InlineSqlParseErrorPointsInsideRawStringLiteralEmitsDiagnostic()
+    public void Sda0502InlineSqlParseErrorPointsInsideRawStringLiteralEmitsDiagnostic()
     {
-        // SDA0501(コメント未閉塞)の位置が [Sql] の raw string literal 内の該当 "/*" を指す
+        // SDA0502(コメント未閉塞)の位置が [Sql] の raw string literal 内の該当 "/*" を指す
         // (ファイル方式はメソッド宣言、従来のインラインは属性引数全体しか指せなかった)。
-        // SDA0501 (unclosed comment) points at the exact "/*" inside the [Sql] raw string literal
+        // SDA0502 (unclosed comment) points at the exact "/*" inside the [Sql] raw string literal
         // (the file form points at the method declaration; inline used to point at the whole argument).
         const string source = """"
             using System.Data.Common;
@@ -617,17 +617,17 @@ public partial class DiagnosticTests
 
         // "/* broken" の "/" は 9 行目(0 基点)・raw literal のインデント 8 + "where Id = 1 "(13 文字) = 21 桁目。
         // The "/" of "/* broken" sits at line 9 (0-based), column 8 (raw indent) + 13 ("where Id = 1 ") = 21.
-        var diagnostic = diagnostics.Single(x => x.Id == "SDA0501");
+        var diagnostic = diagnostics.Single(x => x.Id == "SDA0502");
         var position = diagnostic.Location.GetLineSpan().StartLinePosition;
         Assert.Equal(9, position.Line);
         Assert.Equal(21, position.Character);
     }
 
     [Fact]
-    public void Sda0502InlineSqlParseErrorPointsInsideRegularLiteralEmitsDiagnostic()
+    public void Sda0503InlineSqlParseErrorPointsInsideRegularLiteralEmitsDiagnostic()
     {
-        // 通常リテラル(エスケープ復号)でも SDA0502(クォート未閉塞)の位置が該当 "'" を指す。
-        // A regular literal (escape decoding) also points SDA0502 (unclosed quote) at the exact "'".
+        // 通常リテラル(エスケープ復号)でも SDA0503(クォート未閉塞)の位置が該当 "'" を指す。
+        // A regular literal (escape decoding) also points SDA0503 (unclosed quote) at the exact "'".
         const string source = """
             using System.Data.Common;
             using Smart.Data.Accessor.Attributes;
@@ -645,17 +645,17 @@ public partial class DiagnosticTests
 
         // "'broken" の "'" は 7 行目(0 基点)・リテラル内容開始 10 + "update Data set Name = "(23 文字) = 33 桁目。
         // The "'" of "'broken" sits at line 7 (0-based), column 10 (content start) + 23 ("update Data set Name = ") = 33.
-        var diagnostic = diagnostics.Single(x => x.Id == "SDA0502");
+        var diagnostic = diagnostics.Single(x => x.Id == "SDA0503");
         var position = diagnostic.Location.GetLineSpan().StartLinePosition;
         Assert.Equal(7, position.Line);
         Assert.Equal(33, position.Character);
     }
 
     [Fact]
-    public void Sda0109ReaderBehaviorInvalidMethodEmitsDiagnostic()
+    public void Sda0111ReaderBehaviorInvalidMethodEmitsDiagnostic()
     {
-        // SDA0109: [ReaderBehavior] は [ExecuteReader] 専用(Query 形の behavior は F17 で固定)。
-        // SDA0109: [ReaderBehavior] is only valid on [ExecuteReader] (Query-shape behaviors are fixed by F17).
+        // SDA0111: [ReaderBehavior] は [ExecuteReader] 専用(Query 形の behavior は F17 で固定)。
+        // SDA0111: [ReaderBehavior] is only valid on [ExecuteReader] (Query-shape behaviors are fixed by F17).
         const string source = """
             using System.Collections.Generic;
             using System.Data;
@@ -676,7 +676,7 @@ public partial class DiagnosticTests
 
         var diagnostics = GeneratorTestHelper.GetDiagnostics(source);
 
-        Assert.Contains(diagnostics, x => x.Id == "SDA0109");
+        Assert.Contains(diagnostics, x => x.Id == "SDA0111");
     }
 
     // ---- Builders generator (SDB) -----------------------------------------------------------
@@ -686,32 +686,7 @@ public partial class DiagnosticTests
     // ------------------------------------------------------------
 
     [Fact]
-    public void Sda0312RecordPrimaryConstructorPathEmitsDiagnostic()
-    {
-        // Arrange
-        const string source = """
-            using System.Collections.Generic;
-            using Smart.Data.Accessor.Attributes;
-
-            internal sealed record Rec(long Id);
-
-            [DataAccessor]
-            internal sealed partial class Accessor
-            {
-                [Query]
-                public partial IReadOnlyList<Rec> Query();
-            }
-            """;
-
-        // Act
-        var diagnostics = GeneratorTestHelper.GetDiagnostics(source, ("Accessor.Query", "select Id from T"));
-
-        // Assert
-        Assert.Contains(diagnostics, static x => x.Id == "SDA0312");
-    }
-
-    [Fact]
-    public void Sda0313CollectionReturnEmitsErrorAndThrowingImplementation()
+    public void Sda0308CollectionReturnEmitsErrorAndThrowingImplementation()
     {
         const string source = """
             using System.Collections.Generic;
@@ -747,11 +722,11 @@ public partial class DiagnosticTests
             ("Accessor.QueryAsyncEnumerable", "select Id from T"));
 
         Assert.Equal(4, result.Count);
-        Assert.All(result, static x => Assert.Equal("SDA0313", x));
+        Assert.All(result, static x => Assert.Equal("SDA0308", x));
     }
 
     [Fact]
-    public void Sda0314NonNullableReturnEmitsWarning()
+    public void Sda0309NonNullableReturnEmitsWarning()
     {
         const string source = """
             using System.Threading.Tasks;
@@ -773,11 +748,11 @@ public partial class DiagnosticTests
         var result = GeneratorTestHelper.GetProblemIds(source, ("Accessor.First", "select Id from T"), ("Accessor.FirstAsync", "select Id from T"));
 
         Assert.Equal(2, result.Count);
-        Assert.All(result, static x => Assert.Equal("SDA0314", x));
+        Assert.All(result, static x => Assert.Equal("SDA0309", x));
     }
 
     [Fact]
-    public void Sda0314NullableOrObliviousReturnEmitsNoDiagnostic()
+    public void Sda0309NullableOrObliviousReturnEmitsNoDiagnostic()
     {
         const string source = """
             using System.Threading.Tasks;
@@ -811,7 +786,7 @@ public partial class DiagnosticTests
     }
 
     [Fact]
-    public void Sda0314ValueTypeReturnEmitsNoDiagnostic()
+    public void Sda0309ValueTypeReturnEmitsNoDiagnostic()
     {
         const string source = """
             using Smart.Data.Accessor.Attributes;
@@ -854,6 +829,31 @@ public partial class DiagnosticTests
         var result = GeneratorTestHelper.GetProblemIds(source, ("Accessor.First", "select Id from T"), ("Accessor.QueryList", "select Id from T"));
 
         Assert.Empty(result);
+    }
+
+    [Fact]
+    public void Sda0315RecordPrimaryConstructorPathEmitsDiagnostic()
+    {
+        // Arrange
+        const string source = """
+            using System.Collections.Generic;
+            using Smart.Data.Accessor.Attributes;
+
+            internal sealed record Rec(long Id);
+
+            [DataAccessor]
+            internal sealed partial class Accessor
+            {
+                [Query]
+                public partial IReadOnlyList<Rec> Query();
+            }
+            """;
+
+        // Act
+        var diagnostics = GeneratorTestHelper.GetDiagnostics(source, ("Accessor.Query", "select Id from T"));
+
+        // Assert
+        Assert.Contains(diagnostics, static x => x.Id == "SDA0315");
     }
 
     // ------------------------------------------------------------
@@ -936,7 +936,7 @@ public partial class DiagnosticTests
     // ------------------------------------------------------------
 
     [Fact]
-    public void Sda0504SqlUnknownPragmaEmitsDiagnostic()
+    public void Sda0505SqlUnknownPragmaEmitsDiagnostic()
     {
         // Arrange
         const string source = """
@@ -955,11 +955,11 @@ public partial class DiagnosticTests
         var diagnostics = GeneratorTestHelper.GetDiagnostics(source, ("Accessor.Execute", "update T set A = /*!unknown */ /*@ id */1"));
 
         // Assert
-        Assert.Contains(diagnostics, static x => x.Id == "SDA0504");
+        Assert.Contains(diagnostics, static x => x.Id == "SDA0505");
     }
 
     [Fact]
-    public void Sda0507UndefinedSqlParameterEmitsDiagnostic()
+    public void Sda0512UndefinedSqlParameterEmitsDiagnostic()
     {
         // Arrange
         const string source = """
@@ -978,11 +978,11 @@ public partial class DiagnosticTests
         var diagnostics = GeneratorTestHelper.GetDiagnostics(source, ("Accessor.Execute", "update T set A = /*@ id */1 where B = /*@ missing */2"));
 
         // Assert
-        Assert.Contains(diagnostics, static x => x.Id == "SDA0507");
+        Assert.Contains(diagnostics, static x => x.Id == "SDA0512");
     }
 
     [Fact]
-    public void Sda0510UnusedMethodParameterEmitsDiagnostic()
+    public void Sda0511UnusedMethodParameterEmitsDiagnostic()
     {
         // Arrange
         const string source = """
@@ -1001,11 +1001,11 @@ public partial class DiagnosticTests
         var diagnostics = GeneratorTestHelper.GetDiagnostics(source, ("Accessor.Execute", "update T set A = /*@ id */1"));
 
         // Assert
-        Assert.Contains(diagnostics, static x => x.Id == "SDA0510");
+        Assert.Contains(diagnostics, static x => x.Id == "SDA0511");
     }
 
     [Fact]
-    public void Sda0510VerbatimParameterNameIsReferenced()
+    public void Sda0511VerbatimParameterNameIsReferenced()
     {
         const string source = """
             using Smart.Data.Accessor.Attributes;
@@ -1024,7 +1024,7 @@ public partial class DiagnosticTests
     }
 
     [Fact]
-    public void Sda0510ConnectionAndTransactionAreNotReported()
+    public void Sda0511ConnectionAndTransactionAreNotReported()
     {
         const string source = """
             using System.Data.Common;
@@ -1050,7 +1050,7 @@ public partial class DiagnosticTests
     }
 
     [Fact]
-    public void Sda0508SqlPropertyNotFoundEmitsDiagnostic()
+    public void Sda0513SqlPropertyNotFoundEmitsDiagnostic()
     {
         // Arrange
         const string source = """
@@ -1074,7 +1074,7 @@ public partial class DiagnosticTests
         var diagnostics = GeneratorTestHelper.GetDiagnostics(source, ("Accessor.Execute", "update T set A = /*@ entity.Missing */1"));
 
         // Assert
-        Assert.Contains(diagnostics, static x => x.Id == "SDA0508");
+        Assert.Contains(diagnostics, static x => x.Id == "SDA0513");
     }
 
     // ------------------------------------------------------------
@@ -1082,7 +1082,7 @@ public partial class DiagnosticTests
     // ------------------------------------------------------------
 
     [Fact]
-    public void Sda0205DirectionOnUnsupportedMethodEmitsDiagnostic()
+    public void Sda0206DirectionOnUnsupportedMethodEmitsDiagnostic()
     {
         // Arrange
         const string source = """
@@ -1108,11 +1108,11 @@ public partial class DiagnosticTests
         var diagnostics = GeneratorTestHelper.GetDiagnostics(source, ("Accessor.Query", "select Id from T"));
 
         // Assert
-        Assert.Contains(diagnostics, static x => x.Id == "SDA0205");
+        Assert.Contains(diagnostics, static x => x.Id == "SDA0206");
     }
 
     [Fact]
-    public void Sda0208DirectSqlCommandTextDirectionEmitsDiagnostic()
+    public void Sda0209DirectSqlCommandTextDirectionEmitsDiagnostic()
     {
         // Arrange
         const string source = """
@@ -1134,11 +1134,11 @@ public partial class DiagnosticTests
         var diagnostics = GeneratorTestHelper.GetDiagnostics(source, ("Accessor.Execute", "update T set A = 1"));
 
         // Assert
-        Assert.Contains(diagnostics, static x => x.Id == "SDA0208");
+        Assert.Contains(diagnostics, static x => x.Id == "SDA0209");
     }
 
     [Fact]
-    public void Sda0310ExecuteReaderRequiresUsingEmitsDiagnostic()
+    public void Sda0311ExecuteReaderRequiresUsingEmitsDiagnostic()
     {
         // Arrange
         const string source = """
@@ -1159,11 +1159,11 @@ public partial class DiagnosticTests
         var diagnostics = GeneratorTestHelper.GetDiagnostics(source, ("Accessor.Read", "select Id from T where Id = /*@ id */1"));
 
         // Assert
-        Assert.Contains(diagnostics, static x => x.Id == "SDA0310");
+        Assert.Contains(diagnostics, static x => x.Id == "SDA0311");
     }
 
     [Fact]
-    public void Sda0308AsyncEnumerableMissingEnumeratorCancellationEmitsDiagnostic()
+    public void Sda0310AsyncEnumerableMissingEnumeratorCancellationEmitsDiagnostic()
     {
         // Arrange
         const string source = """
@@ -1187,7 +1187,7 @@ public partial class DiagnosticTests
         var diagnostics = GeneratorTestHelper.GetDiagnostics(source, ("Accessor.QueryAsync", "select Id from T"));
 
         // Assert
-        Assert.Contains(diagnostics, static x => x.Id == "SDA0308");
+        Assert.Contains(diagnostics, static x => x.Id == "SDA0310");
     }
 
     // ------------------------------------------------------------
@@ -1218,7 +1218,7 @@ public partial class DiagnosticTests
     }
 
     [Fact]
-    public void Sda0013InjectTypeNotResolvableEmitsDiagnostic()
+    public void Sda0009InjectTypeNotResolvableEmitsDiagnostic()
     {
         // Arrange
         const string source = """
@@ -1237,11 +1237,11 @@ public partial class DiagnosticTests
         var diagnostics = GeneratorTestHelper.GetDiagnostics(source, ("Accessor.Execute", "update T set A = 1"));
 
         // Assert
-        Assert.Contains(diagnostics, static x => x.Id == "SDA0013");
+        Assert.Contains(diagnostics, static x => x.Id == "SDA0009");
     }
 
     [Fact]
-    public void Sda0014ProviderNameEmptyEmitsDiagnostic()
+    public void Sda0010ProviderNameEmptyEmitsDiagnostic()
     {
         // Arrange
         const string source = """
@@ -1260,11 +1260,11 @@ public partial class DiagnosticTests
         var diagnostics = GeneratorTestHelper.GetDiagnostics(source, ("Accessor.Execute", "update T set A = 1"));
 
         // Assert
-        Assert.Contains(diagnostics, static x => x.Id == "SDA0014");
+        Assert.Contains(diagnostics, static x => x.Id == "SDA0010");
     }
 
     [Fact]
-    public void Sda0015ProviderOnPatternAOnlyAccessorEmitsDiagnostic()
+    public void Sda0014ProviderOnPatternAOnlyAccessorEmitsDiagnostic()
     {
         // Arrange
         const string source = """
@@ -1285,11 +1285,11 @@ public partial class DiagnosticTests
         var diagnostics = GeneratorTestHelper.GetDiagnostics(source, ("Accessor.Execute", "update T set A = 1"));
 
         // Assert
-        Assert.Contains(diagnostics, static x => x.Id == "SDA0015");
+        Assert.Contains(diagnostics, static x => x.Id == "SDA0014");
     }
 
     [Fact]
-    public void Sda0009ExecuteConfigProfileInvalidEmitsDiagnostic()
+    public void Sda0011ExecuteConfigProfileInvalidEmitsDiagnostic()
     {
         // Arrange
         const string source = """
@@ -1312,11 +1312,11 @@ public partial class DiagnosticTests
         var diagnostics = GeneratorTestHelper.GetDiagnostics(source, ("Accessor.Execute", "update T set A = 1"));
 
         // Assert
-        Assert.Contains(diagnostics, static x => x.Id == "SDA0009");
+        Assert.Contains(diagnostics, static x => x.Id == "SDA0011");
     }
 
     [Fact]
-    public void Sda0010ProfileCircularReferenceEmitsDiagnostic()
+    public void Sda0013ProfileCircularReferenceEmitsDiagnostic()
     {
         // Arrange
         const string source = """
@@ -1341,7 +1341,7 @@ public partial class DiagnosticTests
         var diagnostics = GeneratorTestHelper.GetDiagnostics(source, ("Accessor.Execute", "update T set A = 1"));
 
         // Assert
-        Assert.Contains(diagnostics, static x => x.Id == "SDA0010");
+        Assert.Contains(diagnostics, static x => x.Id == "SDA0013");
     }
 
     // ------------------------------------------------------------
@@ -1396,7 +1396,7 @@ public partial class DiagnosticTests
     }
 
     [Fact]
-    public void Sda0110ProcedureNameEmptyEmitsDiagnostic()
+    public void Sda0104ProcedureNameEmptyEmitsDiagnostic()
     {
         // Arrange
         const string source = """
@@ -1416,11 +1416,11 @@ public partial class DiagnosticTests
         var diagnostics = GeneratorTestHelper.GetDiagnostics(source);
 
         // Assert
-        Assert.Contains(diagnostics, static x => x.Id == "SDA0110");
+        Assert.Contains(diagnostics, static x => x.Id == "SDA0104");
     }
 
     [Fact]
-    public void Sda0204AsyncProcedureRefParamEmitsDiagnostic()
+    public void Sda0205AsyncProcedureRefParamEmitsDiagnostic()
     {
         // Arrange
         const string source = """
@@ -1442,11 +1442,11 @@ public partial class DiagnosticTests
         var diagnostics = GeneratorTestHelper.GetDiagnostics(source);
 
         // Assert
-        Assert.Contains(diagnostics, static x => x.Id == "SDA0204");
+        Assert.Contains(diagnostics, static x => x.Id == "SDA0205");
     }
 
     [Fact]
-    public void Sda0203DbTypeAttributeConflictEmitsDiagnostic()
+    public void Sda0204DbTypeAttributeConflictEmitsDiagnostic()
     {
         // Arrange
         const string source = """
@@ -1468,11 +1468,11 @@ public partial class DiagnosticTests
         var diagnostics = GeneratorTestHelper.GetDiagnostics(source);
 
         // Assert
-        Assert.Contains(diagnostics, static x => x.Id == "SDA0203");
+        Assert.Contains(diagnostics, static x => x.Id == "SDA0204");
     }
 
     [Fact]
-    public void Sda0209DbTypeProviderEnumNotWhitelistedEmitsDiagnostic()
+    public void Sda0203DbTypeProviderEnumNotWhitelistedEmitsDiagnostic()
     {
         // Arrange
         const string source = """
@@ -1497,11 +1497,11 @@ public partial class DiagnosticTests
         var diagnostics = GeneratorTestHelper.GetDiagnostics(source);
 
         // Assert
-        Assert.Contains(diagnostics, static x => x.Id == "SDA0209");
+        Assert.Contains(diagnostics, static x => x.Id == "SDA0203");
     }
 
     [Fact]
-    public void Sda0207DirectionRefKindMismatchEmitsDiagnostic()
+    public void Sda0208DirectionRefKindMismatchEmitsDiagnostic()
     {
         // Arrange
         const string source = """
@@ -1523,11 +1523,11 @@ public partial class DiagnosticTests
         var diagnostics = GeneratorTestHelper.GetDiagnostics(source);
 
         // Assert
-        Assert.Contains(diagnostics, static x => x.Id == "SDA0207");
+        Assert.Contains(diagnostics, static x => x.Id == "SDA0208");
     }
 
     [Fact]
-    public void Sda1008NoKeyForBuilderEmitsDiagnostic()
+    public void Sda1015NoKeyForBuilderEmitsDiagnostic()
     {
         // Arrange
         const string source = """
@@ -1551,11 +1551,11 @@ public partial class DiagnosticTests
         var diagnostics = GeneratorTestHelper.GetDiagnostics(source);
 
         // Assert
-        Assert.Contains(diagnostics, static x => x.Id == "SDA1008");
+        Assert.Contains(diagnostics, static x => x.Id == "SDA1015");
     }
 
     [Fact]
-    public void Sda1008CanBeSuppressedAtMethod()
+    public void Sda1015CanBeSuppressedAtMethod()
     {
         const string source = """
             using Smart.Data.Accessor.Attributes;
@@ -1568,11 +1568,11 @@ public partial class DiagnosticTests
             [DataAccessor]
             internal sealed partial class Accessor
             {
-            #pragma warning disable SDA1008
+            #pragma warning disable SDA1015
                 [Delete(typeof(Entity), Table = "T")]
                 [Execute]
                 public partial int Delete(int id);
-            #pragma warning restore SDA1008
+            #pragma warning restore SDA1015
             }
             """;
 
@@ -1582,17 +1582,17 @@ public partial class DiagnosticTests
     }
 
     // キーの無いエンティティの UPDATE は全行を更新し、Postgres の UPSERT と SQL Server の MERGE は SQL にならないためエラー。
-    // MySQL の UPSERT はキーが無くても成り立つので SDA1008 の警告のまま。
+    // MySQL の UPSERT はキーが無くても成り立つので SDA1015 の警告のまま。
     // An UPDATE of an entity without a key updates every row, and the Postgres UPSERT / SQL Server MERGE are not valid SQL, so
-    // they are errors. The MySQL UPSERT works without a key, so it stays the SDA1008 warning.
+    // they are errors. The MySQL UPSERT works without a key, so it stays the SDA1015 warning.
     [Theory]
-    [InlineData("Update", "SDA1006")]
-    [InlineData("SqlUpdate", "SDA1006")]
-    [InlineData("PgUpdate", "SDA1006")]
-    [InlineData("MySqlUpdate", "SDA1006")]
-    [InlineData("PgUpsert", "SDA1006")]
-    [InlineData("SqlMerge", "SDA1006")]
-    [InlineData("MySqlUpsert", "SDA1008")]
+    [InlineData("Update", "SDA1014")]
+    [InlineData("SqlUpdate", "SDA1014")]
+    [InlineData("PgUpdate", "SDA1014")]
+    [InlineData("MySqlUpdate", "SDA1014")]
+    [InlineData("PgUpsert", "SDA1014")]
+    [InlineData("SqlMerge", "SDA1014")]
+    [InlineData("MySqlUpsert", "SDA1015")]
     public void KeyedStatementWithoutKeyEmitsDiagnostic(string attribute, string id)
     {
         var source = $$"""
@@ -1662,7 +1662,7 @@ public partial class DiagnosticTests
         var diagnostics = GeneratorTestHelper.GetDiagnostics(CreateBuilderParameterSource(attribute, parameters));
 
         var diagnostic = Assert.Single(diagnostics);
-        Assert.Equal("SDA1015", diagnostic.Id);
+        Assert.Equal("SDA1012", diagnostic.Id);
         Assert.Equal(DiagnosticSeverity.Warning, diagnostic.Severity);
         Assert.Contains($"parameter=[{unused}]", diagnostic.GetMessage(CultureInfo.InvariantCulture), StringComparison.Ordinal);
     }
@@ -1744,14 +1744,14 @@ public partial class DiagnosticTests
 
         var diagnostics = GeneratorTestHelper.GetDiagnostics(source);
 
-        Assert.Equal(["SDA1006"], diagnostics.Select(static x => x.Id));
+        Assert.Equal(["SDA1014"], diagnostics.Select(static x => x.Id));
     }
 
     [Theory]
-    [InlineData("Delete", "Execute", "int", "Id", "SDA1011")]
+    [InlineData("Delete", "Execute", "int", "Id", "SDA1008")]
     [InlineData("Delete", "Execute", "int", "Value")]
-    [InlineData("SelectSingle", "QueryFirstOrDefault", "Entity?", "Id", "SDA0304")]
-    [InlineData("SelectSingle", "ExecuteScalar", "int", "Id", "SDA1011")]
+    [InlineData("SelectSingle", "QueryFirstOrDefault", "Entity?", "Id", "SDA0305")]
+    [InlineData("SelectSingle", "ExecuteScalar", "int", "Id", "SDA1008")]
     [InlineData("SelectSingle", "ExecuteScalar", "int", "Value")]
     public void EntityParameterReportsOnlyKeyConverterProblem(string attribute, string methodType, string returnType, string property, params string[] ids)
     {
@@ -1806,7 +1806,7 @@ public partial class DiagnosticTests
 
         var diagnostics = GeneratorTestHelper.GetDiagnostics(source);
 
-        Assert.Equal(["SDA1005"], diagnostics.Select(static x => x.Id));
+        Assert.Equal(["SDA1013"], diagnostics.Select(static x => x.Id));
     }
 
     private static string CreateBuilderParameterSource(string attribute, string parameters) =>
@@ -1854,7 +1854,7 @@ public partial class DiagnosticTests
     }
 
     [Fact]
-    public void Sda1007TypeMapTypeHandlerConflictEmitsDiagnostic()
+    public void Sda1011TypeMapTypeHandlerConflictEmitsDiagnostic()
     {
         // Arrange
         const string source = """
@@ -1892,16 +1892,16 @@ public partial class DiagnosticTests
         var diagnostics = GeneratorTestHelper.GetDiagnostics(source);
 
         // Assert
-        Assert.Contains(diagnostics, static x => x.Id == "SDA1007");
+        Assert.Contains(diagnostics, static x => x.Id == "SDA1011");
     }
 
     [Theory]
-    [InlineData("[DbType(DbType.String)][DbType<DbType>(DbType.String)] public string Value { get; set; } = string.Empty;", "SDA1009")]
-    [InlineData("[DbType<CustomDbType>(CustomDbType.Value)] public string Value { get; set; } = string.Empty;", "SDA1010")]
-    [InlineData("[TypeHandler(typeof(NotAConverter))] public long Value { get; set; }", "SDA1011")]
-    [InlineData("[TypeHandler(typeof(TicksConverter))] public string Value { get; set; } = string.Empty;", "SDA1012")]
-    [InlineData("[TypeHandler(typeof(ExplicitConverter))] public DateTime Value { get; set; }", "SDA1013")]
-    [InlineData("[TypeHandler(typeof(TicksConverter))][TypeHandler(typeof(TicksConverter))] public DateTime Value { get; set; }", "SDA1014")]
+    [InlineData("[DbType(DbType.String)][DbType<DbType>(DbType.String)] public string Value { get; set; } = string.Empty;", "SDA1006")]
+    [InlineData("[DbType<CustomDbType>(CustomDbType.Value)] public string Value { get; set; } = string.Empty;", "SDA1005")]
+    [InlineData("[TypeHandler(typeof(NotAConverter))] public long Value { get; set; }", "SDA1008")]
+    [InlineData("[TypeHandler(typeof(TicksConverter))] public string Value { get; set; } = string.Empty;", "SDA1009")]
+    [InlineData("[TypeHandler(typeof(ExplicitConverter))] public DateTime Value { get; set; }", "SDA1010")]
+    [InlineData("[TypeHandler(typeof(TicksConverter))][TypeHandler(typeof(TicksConverter))] public DateTime Value { get; set; }", "SDA1007")]
     public void BuilderColumnBindingProblemEmitsDiagnostic(string property, string id)
     {
         var source = $$"""
@@ -1984,7 +1984,7 @@ public partial class DiagnosticTests
 
         var diagnostics = GeneratorTestHelper.GetDiagnostics(source);
 
-        Assert.Equal(["SDA0304"], diagnostics.Select(static x => x.Id));
+        Assert.Equal(["SDA0305"], diagnostics.Select(static x => x.Id));
     }
 
     [Theory]
@@ -2023,14 +2023,14 @@ public partial class DiagnosticTests
 
         var diagnostics = GeneratorTestHelper.GetDiagnostics(source);
 
-        Assert.Equal(["SDA0304"], diagnostics.Select(static x => x.Id));
+        Assert.Equal(["SDA0305"], diagnostics.Select(static x => x.Id));
     }
 
     [Theory]
-    [InlineData("[TypeHandler(typeof(NotAConverter))] public long Value { get; set; }", "long", "SDA1011")]
-    [InlineData("[TypeHandler(typeof(TicksConverter))] public string Value { get; set; } = string.Empty;", "string", "SDA1012")]
-    [InlineData("[TypeHandler(typeof(ExplicitConverter))] public DateTime Value { get; set; }", "DateTime", "SDA1013")]
-    [InlineData("[TypeHandler(typeof(TicksConverter))][TypeHandler(typeof(TicksConverter))] public DateTime Value { get; set; }", "DateTime", "SDA1014")]
+    [InlineData("[TypeHandler(typeof(NotAConverter))] public long Value { get; set; }", "long", "SDA1008")]
+    [InlineData("[TypeHandler(typeof(TicksConverter))] public string Value { get; set; } = string.Empty;", "string", "SDA1009")]
+    [InlineData("[TypeHandler(typeof(ExplicitConverter))] public DateTime Value { get; set; }", "DateTime", "SDA1010")]
+    [InlineData("[TypeHandler(typeof(TicksConverter))][TypeHandler(typeof(TicksConverter))] public DateTime Value { get; set; }", "DateTime", "SDA1007")]
     public void BuilderKeyParameterBorrowingBrokenConverterEmitsDiagnostic(string property, string type, string id)
     {
         var source = $$"""
@@ -2112,15 +2112,15 @@ public partial class DiagnosticTests
 
         var diagnostics = GeneratorTestHelper.GetDiagnostics(source);
 
-        Assert.Equal(["SDA1011"], diagnostics.Select(static x => x.Id));
+        Assert.Equal(["SDA1008"], diagnostics.Select(static x => x.Id));
     }
 
     [Theory]
-    [InlineData("internal sealed class Entity { [Key][TypeHandler(typeof(NotAConverter))] public long Id { get; } public long Value { get; set; } }", "Get(long id)", "SDA1011")]
-    [InlineData("internal sealed class Entity { [Key][TypeHandler(typeof(NotAConverter))] public long Id { get; private set; } public long Value { get; set; } }", "Get(long id)", "SDA1011")]
-    [InlineData("internal sealed class Entity { [Key][TypeHandler(typeof(NotAConverter))] public long Id { get; init; } public long Value { get; set; } }", "Get(long id)", "SDA0304")]
-    [InlineData("internal sealed record Entity([property: Key][property: TypeHandler(typeof(NotAConverter))] long Id);", "Get(long id)", "SDA0304,SDA0312")]
-    [InlineData("internal sealed record Entity([property: Key] long Id) { [TypeHandler(typeof(NotAConverter))] public long Value { get; set; } }", "Get(long id, long value)", "SDA0304,SDA0312")]
+    [InlineData("internal sealed class Entity { [Key][TypeHandler(typeof(NotAConverter))] public long Id { get; } public long Value { get; set; } }", "Get(long id)", "SDA1008")]
+    [InlineData("internal sealed class Entity { [Key][TypeHandler(typeof(NotAConverter))] public long Id { get; private set; } public long Value { get; set; } }", "Get(long id)", "SDA1008")]
+    [InlineData("internal sealed class Entity { [Key][TypeHandler(typeof(NotAConverter))] public long Id { get; init; } public long Value { get; set; } }", "Get(long id)", "SDA0305")]
+    [InlineData("internal sealed record Entity([property: Key][property: TypeHandler(typeof(NotAConverter))] long Id);", "Get(long id)", "SDA0305,SDA0315")]
+    [InlineData("internal sealed record Entity([property: Key] long Id) { [TypeHandler(typeof(NotAConverter))] public long Value { get; set; } }", "Get(long id, long value)", "SDA0305,SDA0315")]
     public void BuilderSelectSingleReportsBorrowedConverterOnce(string entity, string method, string ids)
     {
         var source = $$"""
@@ -2181,12 +2181,12 @@ public partial class DiagnosticTests
 
         var diagnostics = GeneratorTestHelper.GetDiagnostics(source);
 
-        Assert.Equal(["SDA1009"], diagnostics.Select(static x => x.Id));
+        Assert.Equal(["SDA1006"], diagnostics.Select(static x => x.Id));
     }
 
     [Theory]
-    [InlineData("[TypeHandler(typeof(NotAConverter))]", "", "[TypeHandler(typeof(NotAConverter))] long id", "SDA0304")]
-    [InlineData("", "[TypeHandler(typeof(ExplicitConverter))]", "long id", "SDA0306")]
+    [InlineData("[TypeHandler(typeof(NotAConverter))]", "", "[TypeHandler(typeof(NotAConverter))] long id", "SDA0305")]
+    [InlineData("", "[TypeHandler(typeof(ExplicitConverter))]", "long id", "SDA0307")]
     public void BuilderKeyParameterDoesNotRepeatParameterConverterDiagnostic(string property, string scope, string parameter, string id)
     {
         var source = $$"""
@@ -2271,9 +2271,9 @@ public partial class DiagnosticTests
     }
 
     [Fact]
-    public void Sda1005BuilderSelectColumnsUnresolvableEmitsDiagnostic()
+    public void Sda1013BuilderSelectColumnsUnresolvableEmitsDiagnostic()
     {
-        // SDA1005: [Select] with only a Table name cannot determine the column list.
+        // SDA1013: [Select] with only a Table name cannot determine the column list.
         const string source = """
             using Smart.Data.Accessor.Attributes;
 
@@ -2287,7 +2287,7 @@ public partial class DiagnosticTests
 
         var diagnostics = GeneratorTestHelper.GetDiagnostics(source);
 
-        Assert.Contains(diagnostics, x => x.Id == "SDA1005");
+        Assert.Contains(diagnostics, x => x.Id == "SDA1013");
     }
 
     [Fact]
@@ -2339,7 +2339,7 @@ public partial class DiagnosticTests
     }
 
     [Fact]
-    public void Sda0206ReturnValueDirectionOnArgumentEmitsDiagnostic()
+    public void Sda0207ReturnValueDirectionOnArgumentEmitsDiagnostic()
     {
         const string source = """
             using System.Data;
@@ -2357,7 +2357,7 @@ public partial class DiagnosticTests
         var diagnostics = GeneratorTestHelper.GetDiagnostics(source);
 
         // [Direction(ReturnValue)] is retired everywhere.
-        Assert.Contains(diagnostics, x => x.Id == "SDA0206");
+        Assert.Contains(diagnostics, x => x.Id == "SDA0207");
     }
 
     [Theory]
@@ -2385,7 +2385,7 @@ public partial class DiagnosticTests
     }
 
     [Fact]
-    public void Sda0011ClassNamesDifferingOnlyInCaseGenerateTheFirstOnly()
+    public void Sda0016ClassNamesDifferingOnlyInCaseGenerateTheFirstOnly()
     {
         // Arrange
         const string source = """
@@ -2412,7 +2412,7 @@ public partial class DiagnosticTests
         var result = GeneratorTestHelper.GetProblemIds(source, ("Accessor.Delete", "delete from Data where Id = /*@ id */0"), ("accessor.Delete", "delete from Data where Id = /*@ id */0"));
 
         // Assert
-        Assert.Contains("SDA0011", result);
+        Assert.Contains("SDA0016", result);
         Assert.DoesNotContain("CS8785", result);
     }
 
@@ -2499,7 +2499,7 @@ public partial class DiagnosticTests
     }
 
     [Fact]
-    public void Sda0507UnknownNameEmitsErrorAndThrowingImplementation()
+    public void Sda0512UnknownNameEmitsErrorAndThrowingImplementation()
     {
         // Arrange
         const string source = """
@@ -2517,13 +2517,13 @@ public partial class DiagnosticTests
         var result = GeneratorTestHelper.GetProblemIds(source, ("Accessor.Delete", "delete from Data where Id = /*@ id */0 and Type = /*@ missing */0"));
 
         // Assert
-        Assert.Contains("SDA0507", result);
+        Assert.Contains("SDA0512", result);
         Assert.DoesNotContain("CS0103", result);
         Assert.DoesNotContain("CS8795", result);
     }
 
     [Fact]
-    public void Sda0507ClassMembersAndInjectNamesResolve()
+    public void Sda0512ClassMembersAndInjectNamesResolve()
     {
         // Arrange
         const string source = """
@@ -2547,12 +2547,12 @@ public partial class DiagnosticTests
         var result = GeneratorTestHelper.GetProblemIds(source, ("Accessor.Delete", "delete from Data where Id = /*@ id */0 and Type = /*@ Type */0 and Rows < /*@ Limit */0 and Time < /*@ clock.GetUtcNow() */0"));
 
         // Assert
-        Assert.DoesNotContain("SDA0507", result);
+        Assert.DoesNotContain("SDA0512", result);
         Assert.DoesNotContain(result, static x => x.StartsWith("CS", StringComparison.Ordinal));
     }
 
     [Fact]
-    public void Sda0508InternalInterfaceAndExtensionMembersResolve()
+    public void Sda0513InternalInterfaceAndExtensionMembersResolve()
     {
         // Arrange
         const string source = """
@@ -2589,12 +2589,12 @@ public partial class DiagnosticTests
         var result = GeneratorTestHelper.GetProblemIds(source, ("Accessor.Delete", "delete from Data where Type = /*@ filter.Type */0 and Rows < /*@ filter.Limit() */0 and Name = /*@ entity.Name */'a'"));
 
         // Assert
-        Assert.DoesNotContain("SDA0508", result);
+        Assert.DoesNotContain("SDA0513", result);
         Assert.DoesNotContain(result, static x => x.StartsWith("CS", StringComparison.Ordinal));
     }
 
     [Fact]
-    public void Sda0508ExtensionPropertyResolves()
+    public void Sda0513ExtensionPropertyResolves()
     {
         // Arrange
         const string source = """
@@ -2625,12 +2625,12 @@ public partial class DiagnosticTests
         var result = GeneratorTestHelper.GetProblemIds(source, ("Accessor.Delete", "delete from Data where Rows < /*@ filter.Limit */0"));
 
         // Assert
-        Assert.DoesNotContain("SDA0508", result);
+        Assert.DoesNotContain("SDA0513", result);
         Assert.DoesNotContain(result, static x => x.StartsWith("CS", StringComparison.Ordinal));
     }
 
     [Fact]
-    public void Sda0508UnknownMemberEmitsErrorAndThrowingImplementation()
+    public void Sda0513UnknownMemberEmitsErrorAndThrowingImplementation()
     {
         // Arrange
         const string source = """
@@ -2653,13 +2653,13 @@ public partial class DiagnosticTests
         var result = GeneratorTestHelper.GetProblemIds(source, ("Accessor.Delete", "delete from Data where Type = /*@ filter.Kind */0"));
 
         // Assert
-        Assert.Contains("SDA0508", result);
+        Assert.Contains("SDA0513", result);
         Assert.DoesNotContain("CS1061", result);
         Assert.DoesNotContain("CS8795", result);
     }
 
     [Fact]
-    public void Sda0507CallIsNotBoundToProperty()
+    public void Sda0512CallIsNotBoundToProperty()
     {
         const string source = """
             using Smart.Data.Accessor.Attributes;
@@ -2679,12 +2679,12 @@ public partial class DiagnosticTests
 
         var result = GeneratorTestHelper.GetProblemIds(source, ("Accessor.Delete", "delete from Data where Code = /*@ Code() */0"));
 
-        Assert.Contains("SDA0507", result);
+        Assert.Contains("SDA0512", result);
         Assert.DoesNotContain(result, static x => x.StartsWith("CS", StringComparison.Ordinal));
     }
 
     [Fact]
-    public void Sda0511PropertyOfTwoParametersEmitsErrorAndThrowingImplementation()
+    public void Sda0514PropertyOfTwoParametersEmitsErrorAndThrowingImplementation()
     {
         const string source = """
             using Smart.Data.Accessor.Attributes;
@@ -2704,13 +2704,13 @@ public partial class DiagnosticTests
 
         var result = GeneratorTestHelper.GetProblemIds(source, ("Accessor.Delete", "delete from Data where Code = /*@ Code */0 and A = /*@ first.Code */0 and B = /*@ second.Code */0"));
 
-        Assert.Contains("SDA0511", result);
-        Assert.DoesNotContain("SDA0507", result);
+        Assert.Contains("SDA0514", result);
+        Assert.DoesNotContain("SDA0512", result);
         Assert.DoesNotContain(result, static x => x.StartsWith("CS", StringComparison.Ordinal));
     }
 
     [Fact]
-    public void Sda0511InlineSqlPropertyOfTwoParametersEmitsErrorAndThrowingImplementation()
+    public void Sda0514InlineSqlPropertyOfTwoParametersEmitsErrorAndThrowingImplementation()
     {
         const string source = """
             using Smart.Data.Accessor.Attributes;
@@ -2731,13 +2731,13 @@ public partial class DiagnosticTests
 
         var result = GeneratorTestHelper.GetProblemIds(source);
 
-        Assert.Contains("SDA0511", result);
-        Assert.DoesNotContain("SDA0507", result);
+        Assert.Contains("SDA0514", result);
+        Assert.DoesNotContain("SDA0512", result);
         Assert.DoesNotContain(result, static x => x.StartsWith("CS", StringComparison.Ordinal));
     }
 
     [Fact]
-    public void Sda0511PragmaMemberResolvesPropertyOfTwoParameters()
+    public void Sda0514PragmaMemberResolvesPropertyOfTwoParameters()
     {
         const string source = """
             using Smart.Data.Accessor.Attributes;
@@ -2769,7 +2769,7 @@ public partial class DiagnosticTests
     }
 
     [Fact]
-    public void Sda0512PragmaMemberConflictsWithPropertyEmitsErrorAndThrowingImplementation()
+    public void Sda0515PragmaMemberConflictsWithPropertyEmitsErrorAndThrowingImplementation()
     {
         const string source = """
             using Smart.Data.Accessor.Attributes;
@@ -2797,12 +2797,12 @@ public partial class DiagnosticTests
 
         var result = GeneratorTestHelper.GetProblemIds(source, ("Accessor.Delete", "/*!helper App.Consts */ delete from Data where Code = /*@ Code */0"));
 
-        Assert.Contains("SDA0512", result);
+        Assert.Contains("SDA0515", result);
         Assert.DoesNotContain(result, static x => x.StartsWith("CS", StringComparison.Ordinal));
     }
 
     [Fact]
-    public void Sda0512PragmaTypeDoesNotConflictWithProperty()
+    public void Sda0515PragmaTypeDoesNotConflictWithProperty()
     {
         const string source = """
             using Smart.Data.Accessor.Attributes;
@@ -2842,7 +2842,7 @@ public partial class DiagnosticTests
     }
 
     [Fact]
-    public void Sda0512PragmaTypeStaticMemberConflictsWithPropertyPath()
+    public void Sda0515PragmaTypeStaticMemberConflictsWithPropertyPath()
     {
         const string source = """
             using Smart.Data.Accessor.Attributes;
@@ -2875,12 +2875,12 @@ public partial class DiagnosticTests
 
         var result = GeneratorTestHelper.GetProblemIds(source, ("Accessor.Delete", "/*!using App.Models */ delete from Data where Rows < /*@ Limit.Max */0"));
 
-        Assert.Contains("SDA0512", result);
+        Assert.Contains("SDA0515", result);
         Assert.DoesNotContain(result, static x => x.StartsWith("CS", StringComparison.Ordinal));
     }
 
     [Fact]
-    public void Sda0513PropertyDiffersInCaseFromParameterEmitsWarning()
+    public void Sda0508PropertyDiffersInCaseFromParameterEmitsWarning()
     {
         const string source = """
             using Smart.Data.Accessor.Attributes;
@@ -2902,15 +2902,15 @@ public partial class DiagnosticTests
         var sql = ("Accessor.Update", "update Data set Version = /*@ Version */0 + 1 where Id = /*@ Id */0 /*% if (IsNotNull(version)) { */ and Version = /*@ Version */0 /*% } */");
 
         var result = GeneratorTestHelper.GetProblemIds(source, sql);
-        var diagnostic = GeneratorTestHelper.GetDiagnostics(source, sql).Single(static x => x.Id == "SDA0513");
+        var diagnostic = GeneratorTestHelper.GetDiagnostics(source, sql).Single(static x => x.Id == "SDA0508");
 
-        Assert.Equal(["SDA0513"], result);
+        Assert.Equal(["SDA0508"], result);
         Assert.Equal(DiagnosticSeverity.Warning, diagnostic.Severity);
         Assert.Contains("parameter=[Version], argument=[entity], name=[version]", diagnostic.GetMessage(CultureInfo.InvariantCulture), StringComparison.Ordinal);
     }
 
     [Fact]
-    public void Sda0513InlineSqlPropertyDiffersInCaseFromParameterEmitsWarning()
+    public void Sda0508InlineSqlPropertyDiffersInCaseFromParameterEmitsWarning()
     {
         const string source = """
             using Smart.Data.Accessor.Attributes;
@@ -2933,11 +2933,11 @@ public partial class DiagnosticTests
 
         var result = GeneratorTestHelper.GetProblemIds(source);
 
-        Assert.Equal(["SDA0513"], result);
+        Assert.Equal(["SDA0508"], result);
     }
 
     [Fact]
-    public void Sda0513PropertyDiffersInCaseFromMemberEmitsWarning()
+    public void Sda0508PropertyDiffersInCaseFromMemberEmitsWarning()
     {
         const string source = """
             using Smart.Data.Accessor.Attributes;
@@ -2961,14 +2961,14 @@ public partial class DiagnosticTests
         var sql = ("Accessor.Delete", "delete from Data where Code = /*@ Code */0 and Rows < /*@ Limit */0");
 
         var result = GeneratorTestHelper.GetProblemIds(source, sql);
-        var diagnostic = GeneratorTestHelper.GetDiagnostics(source, sql).Single(static x => x.Id == "SDA0513");
+        var diagnostic = GeneratorTestHelper.GetDiagnostics(source, sql).Single(static x => x.Id == "SDA0508");
 
-        Assert.Equal(["SDA0513"], result);
+        Assert.Equal(["SDA0508"], result);
         Assert.Contains("parameter=[Limit], argument=[parameter], name=[limit]", diagnostic.GetMessage(CultureInfo.InvariantCulture), StringComparison.Ordinal);
     }
 
     [Fact]
-    public void Sda0513PropertyDiffersInCaseFromInjectNameEmitsWarning()
+    public void Sda0508PropertyDiffersInCaseFromInjectNameEmitsWarning()
     {
         const string source = """
             using System;
@@ -2990,14 +2990,14 @@ public partial class DiagnosticTests
         var sql = ("Accessor.Delete", "delete from Data where Updated < /*@ Clock */0 and Created < /*@ clock.GetUtcNow() */0");
 
         var result = GeneratorTestHelper.GetProblemIds(source, sql);
-        var diagnostic = GeneratorTestHelper.GetDiagnostics(source, sql).Single(static x => x.Id == "SDA0513");
+        var diagnostic = GeneratorTestHelper.GetDiagnostics(source, sql).Single(static x => x.Id == "SDA0508");
 
-        Assert.Equal(["SDA0513"], result);
+        Assert.Equal(["SDA0508"], result);
         Assert.Contains("parameter=[Clock], argument=[parameter], name=[clock]", diagnostic.GetMessage(CultureInfo.InvariantCulture), StringComparison.Ordinal);
     }
 
     [Fact]
-    public void Sda0513ParameterNameWithPropertyDoesNotEmitWarning()
+    public void Sda0508ParameterNameWithPropertyDoesNotEmitWarning()
     {
         const string source = """
             using Smart.Data.Accessor.Attributes;
@@ -3023,7 +3023,7 @@ public partial class DiagnosticTests
     }
 
     [Fact]
-    public void Sda0513CancellationTokenDoesNotEmitWarning()
+    public void Sda0508CancellationTokenDoesNotEmitWarning()
     {
         const string source = """
             using System.Threading;
@@ -3050,7 +3050,7 @@ public partial class DiagnosticTests
     }
 
     [Fact]
-    public void Sda0514MemberHidesPropertyPathEmitsWarning()
+    public void Sda0509MemberHidesPropertyPathEmitsWarning()
     {
         const string source = """
             using Smart.Data.Accessor.Attributes;
@@ -3079,15 +3079,15 @@ public partial class DiagnosticTests
         var sql = ("Accessor.Delete", "delete from Data where Rows < /*@ Limit.Max */0 and A = /*@ first.Code */0 and B = /*@ second.Code */0");
 
         var result = GeneratorTestHelper.GetProblemIds(source, sql);
-        var diagnostic = GeneratorTestHelper.GetDiagnostics(source, sql).Single(static x => x.Id == "SDA0514");
+        var diagnostic = GeneratorTestHelper.GetDiagnostics(source, sql).Single(static x => x.Id == "SDA0509");
 
-        Assert.Equal(["SDA0514"], result);
+        Assert.Equal(["SDA0509"], result);
         Assert.Equal(DiagnosticSeverity.Warning, diagnostic.Severity);
         Assert.Contains("parameter=[Limit], argument=[first, second]", diagnostic.GetMessage(CultureInfo.InvariantCulture), StringComparison.Ordinal);
     }
 
     [Fact]
-    public void Sda0514MemberHidesOnlyPropertyEmitsWarning()
+    public void Sda0509MemberHidesOnlyPropertyEmitsWarning()
     {
         const string source = """
             using Smart.Data.Accessor.Attributes;
@@ -3109,11 +3109,11 @@ public partial class DiagnosticTests
 
         var result = GeneratorTestHelper.GetProblemIds(source, ("Accessor.Delete", "delete from Data where A = /*@ Code */0 and B = /*@ Code */0 and C = /*@ parameter.Code */0"));
 
-        Assert.Equal(["SDA0514"], result);
+        Assert.Equal(["SDA0509"], result);
     }
 
     [Fact]
-    public void Sda0514QualifiedMemberDoesNotEmitWarning()
+    public void Sda0509QualifiedMemberDoesNotEmitWarning()
     {
         const string source = """
             using Smart.Data.Accessor.Attributes;
