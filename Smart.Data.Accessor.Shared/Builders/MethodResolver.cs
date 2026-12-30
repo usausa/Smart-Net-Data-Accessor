@@ -307,7 +307,7 @@ internal static class MethodResolver
     private static List<EntityColumn> ReadEntityColumns(INamedTypeSymbol entityType, NamingConvention naming)
     {
         var list = new List<EntityColumn>();
-        foreach (var property in EntityPropertyHelper.GetInstanceProperties(entityType))
+        foreach (var property in entityType.GetInstanceProperties())
         {
             if ((property.DeclaredAccessibility != Accessibility.Public) || (property.GetMethod is null))
             {

@@ -493,7 +493,7 @@ internal static class AccessorModelBuilder
                     (attribute.ConstructorArguments.Length > 0) &&
                     (attribute.ConstructorArguments[0].Value is int behaviorValue))
                 {
-                    if (EnumValueHelper.IsDefined(attribute.ConstructorArguments[0]))
+                    if (attribute.ConstructorArguments[0].IsDefinedEnumValue())
                     {
                         readerBehavior = behaviorValue;
                     }
@@ -637,7 +637,7 @@ internal static class AccessorModelBuilder
                 {
                     if ((attribute.AttributeClass?.ToDisplayString() == DirectionAttributeName) && (attribute.ConstructorArguments.Length > 0) && (attribute.ConstructorArguments[0].Value is int directionValue))
                     {
-                        if (!EnumValueHelper.IsDefined(attribute.ConstructorArguments[0]))
+                        if (!attribute.ConstructorArguments[0].IsDefinedEnumValue())
                         {
                             ReportUndefinedEnumValue(diagnostics, attribute, "Direction", attribute.ConstructorArguments[0], x.Locations.FirstOrDefault());
                             continue;
@@ -1343,7 +1343,7 @@ internal static class AccessorModelBuilder
         var staticMemberSet = new HashSet<string>(StringComparer.Ordinal);
         var hiddenNames = new List<string>();
         var caseNames = new List<string>();
-        foreach (var property in EntityPropertyHelper.GetInstanceProperties(type))
+        foreach (var property in type.GetInstanceProperties())
         {
             if ((property.GetMethod is not { } getter) ||
                 !compilation.IsSymbolAccessibleWithin(getter, classSymbol) ||
@@ -1853,7 +1853,7 @@ internal static class AccessorModelBuilder
         // A record with a primary constructor binds via a positional ctor invocation (`new T(name: ..., ...)`). The ordinal
         // cache and column reads are built from the primary ctor parameter list (in declaration order); `[property: Name(...)]`
         // and `[property: Ignore]` flow through the synthesized property's attribute list.
-        var properties = EntityPropertyHelper.GetInstanceProperties(entity);
+        var properties = entity.GetInstanceProperties();
         if (entity.IsRecord && entity.TryGetRecordPrimaryConstructor(out var primaryCtor))
         {
             var constructorInfos = new List<ColumnInfo>();
@@ -2254,7 +2254,7 @@ internal static class AccessorModelBuilder
         {
             return false;   // Guid / DateTimeOffset / TimeSpan / Nullable<T> など BCL の値型
         }
-        return EntityPropertyHelper.GetInstanceProperties(namedTypeSymbol)
+        return namedTypeSymbol.GetInstanceProperties()
             .Any(static x => (x.DeclaredAccessibility == Accessibility.Public) && (x.GetMethod is not null));
     }
 
@@ -2268,7 +2268,7 @@ internal static class AccessorModelBuilder
         // Expand readable POCO properties into parameter bindings using their attributes.
         // POCO の読み取り可能なプロパティを、属性に従ってパラメータ束縛に展開する。
         var list = new List<PocoBindProperty>();
-        foreach (var property in EntityPropertyHelper.GetInstanceProperties(pocoType))
+        foreach (var property in pocoType.GetInstanceProperties())
         {
             if ((property.DeclaredAccessibility != Accessibility.Public) || (property.GetMethod is null) || EntityPropertyHelper.IsObsoleteError(property))
             {
@@ -2290,7 +2290,7 @@ internal static class AccessorModelBuilder
                 }
                 else if ((attributeName == DirectionAttributeName) && (attribute.ConstructorArguments.Length > 0) && (attribute.ConstructorArguments[0].Value is int directionValue))
                 {
-                    if (!EnumValueHelper.IsDefined(attribute.ConstructorArguments[0]))
+                    if (!attribute.ConstructorArguments[0].IsDefinedEnumValue())
                     {
                         ReportUndefinedEnumValue(diagnostics, attribute, "Direction", attribute.ConstructorArguments[0], property.Locations.FirstOrDefault());
                         continue;
@@ -2323,7 +2323,7 @@ internal static class AccessorModelBuilder
     private static EquatableArray<MemberBinding> BuildMemberBindings(Compilation compilation, in ValueBindingScope scope, INamedTypeSymbol type)
     {
         var list = new List<MemberBinding>();
-        foreach (var property in EntityPropertyHelper.GetInstanceProperties(type))
+        foreach (var property in type.GetInstanceProperties())
         {
             if ((property.GetMethod is not { } getter) || !compilation.IsSymbolAccessibleWithin(getter, scope.Container))
             {

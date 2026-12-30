@@ -4,7 +4,6 @@
     <TargetFrameworks>net11.0;net10.0</TargetFrameworks>
     <IsAotCompatible>true</IsAotCompatible>
     <RootNamespace>Smart.Data.Accessor</RootNamespace>
-    <NoWarn>$(NoWarn);NU5118;NU5129</NoWarn>
   </PropertyGroup>
 
   <PropertyGroup>
@@ -13,11 +12,10 @@
     <Description>SQL Server QueryBuilder attributes &amp; generator for Smart.Data.Accessor.</Description>
     <PackageTags>sourcegenerator;dataaccessor;builders;sqlserver</PackageTags>
     <GeneratePackageOnBuild>false</GeneratePackageOnBuild>
-    <TargetsForTfmSpecificContentInPackage>$(TargetsForTfmSpecificContentInPackage);PackBuildOutputs</TargetsForTfmSpecificContentInPackage>
+    <BeforePack>$(BeforePack);PackGenerator</BeforePack>
   </PropertyGroup>
 
   <ItemGroup>
-    <PackageReference Include="SourceGenerateHelper" Version="2.0.0" GeneratePathProperty="true" PrivateAssets="all" />
   </ItemGroup>
 
   <ItemGroup>
@@ -25,10 +23,12 @@
     <ProjectReference Include="..\Smart.Data.Accessor.Builders.SqlServer.Generator\Smart.Data.Accessor.Builders.SqlServer.Generator.csproj" PrivateAssets="all" ReferenceOutputAssembly="false" OutputItemType="Analyzer" />
   </ItemGroup>
 
-  <Target Name="PackBuildOutputs" DependsOnTargets="SatelliteDllsProjectOutputGroup;DebugSymbolsProjectOutputGroup">
+  <Target Name="PackGenerator">
+    <MSBuild Projects="..\Smart.Data.Accessor.Builders.SqlServer.Generator\Smart.Data.Accessor.Builders.SqlServer.Generator.csproj" Targets="GetTargetPath" RemoveProperties="TargetFramework;RuntimeIdentifier">
+      <Output TaskParameter="TargetOutputs" ItemName="GeneratorAssembly" />
+    </MSBuild>
     <ItemGroup>
-      <TfmSpecificPackageFile Include="..\Smart.Data.Accessor.Builders.SqlServer.Generator\bin\$(Configuration)\netstandard2.0\Smart.Data.Accessor.Builders.SqlServer.Generator.dll" Pack="true" PackagePath="analyzers/dotnet/cs" Visible="false" />
-      <TfmSpecificPackageFile Include="$(PKGSourceGenerateHelper)\lib\netstandard2.0\SourceGenerateHelper.dll" Pack="true" PackagePath="analyzers/dotnet/cs" Visible="false" />
+      <None Include="@(GeneratorAssembly)" Pack="true" PackagePath="analyzers/dotnet/cs" Visible="false" />
     </ItemGroup>
   </Target>
 

@@ -1886,6 +1886,51 @@ public sealed class GeneratedCodeTests
     }
 
     [Fact]
+    public void SkipLocalsInitIsWrittenWithUnsafeCode()
+    {
+        var result = GeneratorTestHelper.RunWithUnsafe(
+            """
+            using System.Collections.Generic;
+            using Smart.Data.Accessor.Attributes;
+
+            public sealed class Row
+            {
+                public int Id { get; set; }
+                public int Name { get; set; }
+                public int Code { get; set; }
+                public int Price { get; set; }
+                public int Amount { get; set; }
+                public int Remark { get; set; }
+                public int Category { get; set; }
+                public int Supplier { get; set; }
+                public int Location { get; set; }
+                public int Quantity { get; set; }
+                public int Discount { get; set; }
+                public int Version { get; set; }
+                public int Owner { get; set; }
+                public int Region { get; set; }
+                public int Status { get; set; }
+                public int Weight { get; set; }
+                public int Height { get; set; }
+                public int Barcode { get; set; }
+                public int Currency { get; set; }
+                public int Priority { get; set; }
+            }
+
+            [DataAccessor]
+            internal sealed partial class Accessor
+            {
+                [Query]
+                public partial List<Row> Query();
+            }
+            """,
+            ("Accessor.Query", "select * from Data"));
+
+        Assert.Empty(result.Problems);
+        Assert.Contains("[global::System.Runtime.CompilerServices.SkipLocalsInit]", result.AllGeneratedText, StringComparison.Ordinal);
+    }
+
+    [Fact]
     public void SkipLocalsInitNeedsUnsafeCode()
     {
         var result = GeneratorTestHelper.Run(
@@ -1896,6 +1941,25 @@ public sealed class GeneratedCodeTests
             public sealed class Row
             {
                 public int Id { get; set; }
+                public int Name { get; set; }
+                public int Code { get; set; }
+                public int Price { get; set; }
+                public int Amount { get; set; }
+                public int Remark { get; set; }
+                public int Category { get; set; }
+                public int Supplier { get; set; }
+                public int Location { get; set; }
+                public int Quantity { get; set; }
+                public int Discount { get; set; }
+                public int Version { get; set; }
+                public int Owner { get; set; }
+                public int Region { get; set; }
+                public int Status { get; set; }
+                public int Weight { get; set; }
+                public int Height { get; set; }
+                public int Barcode { get; set; }
+                public int Currency { get; set; }
+                public int Priority { get; set; }
             }
 
             [DataAccessor]
@@ -1905,7 +1969,7 @@ public sealed class GeneratedCodeTests
                 public partial List<Row> Query();
             }
             """,
-            ("Accessor.Query", "select Id from Data"));
+            ("Accessor.Query", "select * from Data"));
 
         Assert.DoesNotContain("SkipLocalsInit", result.AllGeneratedText, StringComparison.Ordinal);
     }
@@ -1937,5 +2001,34 @@ public sealed class GeneratedCodeTests
         var text = GeneratorTestHelper.Run(source, ("Accessor.Run", $"/*!using System */ delete from Data where Id < /*# {expression} */0")).AllGeneratedText;
 
         Assert.Contains($"ExecuteHelper.AppendRaw(__sb, {expression});", text, StringComparison.Ordinal);
+    }
+
+    // 実装だけの出力を省くビルドでも、利用者のコードがコンパイルできる。
+    // The user code also compiles in a build that skips the implementation-only outputs.
+    [Fact]
+    public void UserCodeCompilesWithoutImplementationOutput()
+    {
+        const string source = """
+            using Smart.Data.Accessor.Attributes;
+
+            internal sealed class Entity
+            {
+                [Key]
+                public int Id { get; set; }
+            }
+
+            [DataAccessor]
+            internal sealed partial class Accessor
+            {
+                [Execute]
+                public partial int Run(int id);
+
+                [Insert(typeof(Entity), Table = "Users")]
+                [Execute]
+                public partial int Insert(Entity entity);
+            }
+            """;
+
+        Assert.Empty(GeneratorTestHelper.GetProblemIdsWithoutImplementationOutput(source, ("Accessor.Run", "DELETE FROM Users WHERE Id = /*@ id */1")));
     }
 }

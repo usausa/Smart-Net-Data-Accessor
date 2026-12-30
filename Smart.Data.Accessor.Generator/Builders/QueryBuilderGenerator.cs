@@ -20,12 +20,8 @@ public sealed class QueryBuilderGenerator : IIncrementalGenerator
                 static (node, _) => node is ClassDeclarationSyntax,
                 static (context, cancellation) => StandardModelBuilder.Build(context, cancellation))
             .WithTrackingName(ClassScanner.TrackingName);
-        var treeProvider = context.ForAttributeWithMetadataNameSyntaxTrees(
-            ClassScanner.DataAccessorAttributeName,
-            static (node, _) => node is ClassDeclarationSyntax);
 
-        context.RegisterSourceOutput(provider.Combine(treeProvider), static (productionContext, pair) =>
-            productionContext.ReportDiagnostics(pair.Left.Diagnostics, pair.Right));
+        context.ReportDiagnostics(provider.SelectMany(static (model, _) => model.Diagnostics));
         context.RegisterSourceOutput(provider, static (productionContext, model) =>
             SourceOutput.Emit(productionContext, model.Namespace, model.ClassName, model.Accessibility, model.Methods, StandardSourceBuilder.EmitMethod, string.Empty));
     }

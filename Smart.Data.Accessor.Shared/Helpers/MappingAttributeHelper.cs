@@ -2,6 +2,8 @@ namespace Smart.Data.Accessor.Shared.Helpers;
 
 using Microsoft.CodeAnalysis;
 
+using SourceGenerateHelper;
+
 // アクセサとクエリビルダーで共通する型マッピング属性とプロファイルを解決する。
 // Resolves type-mapping attributes and profiles shared by accessor and query builder generators.
 internal static class MappingAttributeHelper
@@ -44,7 +46,7 @@ internal static class MappingAttributeHelper
                 (attribute.ConstructorArguments.Length < 2) ||
                 (attribute.ConstructorArguments[0].Value is not ITypeSymbol clrType) ||
                 (attribute.ConstructorArguments[1].Value is not int dbTypeValue) ||
-                !EnumValueHelper.IsDefined(attribute.ConstructorArguments[1]))
+                !attribute.ConstructorArguments[1].IsDefinedEnumValue())
             {
                 continue;
             }
@@ -84,7 +86,7 @@ internal static class MappingAttributeHelper
         {
             if ((attribute.AttributeClass?.ToDisplayString() == TypeMapAttributeName) &&
                 (attribute.ConstructorArguments.Length >= 2) &&
-                !EnumValueHelper.IsDefined(attribute.ConstructorArguments[1]))
+                !attribute.ConstructorArguments[1].IsDefinedEnumValue())
             {
                 list.Add((attribute, attribute.ConstructorArguments[1]));
             }

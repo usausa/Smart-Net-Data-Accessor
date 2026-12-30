@@ -433,4 +433,51 @@ public sealed class AnsiQueryBuilderTests
 
         Assert.Contains(expected, text, StringComparison.Ordinal);
     }
+
+    // インターフェースの継承元のキーと列も、クラスの基底と同じく使う。
+    // The keys and columns of the interfaces an interface extends are used, as those of a base class.
+    [Fact]
+    public void BaseInterfaceKeysAndColumnsAreUsed()
+    {
+        const string source = """
+            using System.Data.Common;
+            using Smart.Data.Accessor.Attributes;
+
+            internal interface IRow
+            {
+                [Key]
+                int Id { get; set; }
+            }
+
+            internal interface IUser : IRow
+            {
+                [Key]
+                int Branch { get; set; }
+
+                string Name { get; set; }
+            }
+
+            [DataAccessor]
+            internal sealed partial class Accessor
+            {
+                [Insert(typeof(IUser), Table = "Users")]
+                [Execute]
+                public partial int Insert(DbConnection con, IUser user);
+
+                [Update(typeof(IUser), Table = "Users")]
+                [Execute]
+                public partial int Update(DbConnection con, IUser user);
+
+                [Delete(typeof(IUser), Table = "Users")]
+                [Execute]
+                public partial int Delete(DbConnection con, int id, int branch);
+            }
+            """;
+
+        var text = GeneratorTestHelper.Run(source).AllGeneratedText;
+
+        Assert.Contains("INSERT INTO \\\"Users\\\" (\\\"Id\\\", \\\"Branch\\\", \\\"Name\\\")", text, StringComparison.Ordinal);
+        Assert.Contains("WHERE \\\"Id\\\" = @k_Id AND \\\"Branch\\\" = @k_Branch", text, StringComparison.Ordinal);
+        Assert.Contains("WHERE \\\"Id\\\" = @id AND \\\"Branch\\\" = @branch", text, StringComparison.Ordinal);
+    }
 }

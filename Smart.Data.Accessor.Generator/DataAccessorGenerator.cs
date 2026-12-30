@@ -29,9 +29,7 @@ public sealed class DataAccessorGenerator : IIncrementalGenerator
         // Validate generation options and enable SkipLocalsInit only when unsafe code is allowed.
         var optionResultProvider = context.AnalyzerConfigOptionsProvider
             .Select(static (provider, _) => SelectOption(provider));
-        context.RegisterSourceOutput(
-            optionResultProvider,
-            static (productionContext, result) => productionContext.ReportDiagnostics(result.Diagnostics));
+        context.ReportDiagnostics(optionResultProvider.SelectMany(static (result, _) => result.Diagnostics));
         var optionProvider = optionResultProvider
             .Select(static (result, _) => result.Value);
 
@@ -81,12 +79,7 @@ public sealed class DataAccessorGenerator : IIncrementalGenerator
             .SelectMany(static (results, _) => SelectAccessors(results))
             .WithTrackingName("Accessors");
 
-        var treeProvider = context.ForAttributeWithMetadataNameSyntaxTrees(
-            AccessorModelBuilder.DataAccessorAttributeName,
-            static (x, _) => x is ClassDeclarationSyntax or RecordDeclarationSyntax);
-        context.RegisterSourceOutput(
-            collected.Combine(treeProvider),
-            static (productionContext, pair) => productionContext.ReportDiagnostics(SelectDiagnostics(pair.Left), pair.Right));
+        context.ReportDiagnostics(collected.SelectMany(static (results, _) => SelectDiagnostics(results)));
 
         // 実装はアクセサ単位で出力し、変更のないアクセサの再生成を避ける。
         // Emit implementations per accessor so unchanged accessors are not regenerated.
@@ -110,12 +103,13 @@ public sealed class DataAccessorGenerator : IIncrementalGenerator
                 static (context, _) => RegistrationModelBuilder.BuildMethodResult(context))
             .WithTrackingName("RegistrationMethodResult")
             .Collect();
-        var registrationTreeProvider = context.ForAttributeWithMetadataNameSyntaxTrees(
-            RegistrationModelBuilder.DataAccessorRegistrationAttributeName,
-            static (x, _) => x is MethodDeclarationSyntax);
+        var registrations = registrationMethods
+            .Combine(registryEntries)
+            .Select(static (pair, _) => BuildRegistrations(pair.Left, pair.Right));
+        context.ReportDiagnostics(registrations.SelectMany(static (x, _) => x.Diagnostics));
         context.RegisterSourceOutput(
-            registrationMethods.Combine(registryEntries).Combine(registrationTreeProvider),
-            static (productionContext, pair) => EmitRegistrations(productionContext, pair.Left.Left, pair.Left.Right, pair.Right));
+            registrations.SelectMany(static (x, _) => x.Sources),
+            static (productionContext, source) => productionContext.AddSource(source.HintName, SourceText.From(source.Source, Encoding.UTF8)));
     }
 
     private static Result<OptionModel> SelectOption(AnalyzerConfigOptionsProvider provider)
@@ -126,12 +120,12 @@ public sealed class DataAccessorGenerator : IIncrementalGenerator
             : OptionModel.Default.SqlFolder;
         // SDA0012: Use the default and warn if the option is invalid.
         // SDA0012: オプションが無効なら既定値を使い、警告する。
-        if (!provider.GlobalOptions.TryGetValue<bool>(SkipLocalsInitProperty, out var skipLocalsInit, out var invalidValue))
+        if (!provider.GlobalOptions.TryGetBuildProperty<bool>(SkipLocalsInitProperty, out var skipLocalsInit, out var invalidValue))
         {
             skipLocalsInit = OptionModel.Default.SkipLocalsInit;
             if (invalidValue is not null)
             {
-                diagnostics.Add(new DiagnosticInfo(Diagnostics.InvalidPropertyValue, (Location?)null, SkipLocalsInitProperty, invalidValue));
+                diagnostics.Add(new DiagnosticInfo(Diagnostics.InvalidPropertyValue, null, SkipLocalsInitProperty, invalidValue));
             }
         }
         return new Result<OptionModel>(new OptionModel(sqlFolder, skipLocalsInit), new EquatableArray<DiagnosticInfo>(diagnostics));
@@ -153,7 +147,7 @@ public sealed class DataAccessorGenerator : IIncrementalGenerator
 
     private static IEnumerable<AccessorModel> SelectAccessors(ImmutableArray<Result<AccessorModel>> results)
     {
-        var collisions = FindHintNameCollisions(results);
+        var collisions = HintNameBuilder.FindCollisions(results.SelectValue(), GetHintName);
         var emitted = new HashSet<string>(StringComparer.Ordinal);
         foreach (var model in results.SelectValue())
         {
@@ -166,32 +160,14 @@ public sealed class DataAccessorGenerator : IIncrementalGenerator
     }
 
     private static IEnumerable<DiagnosticInfo> SelectDiagnostics(ImmutableArray<Result<AccessorModel>> results) =>
-        results.SelectError()
-            .Concat(FindHintNameCollisions(results).Values)
-            .Distinct();
-
-    private static Dictionary<string, DiagnosticInfo> FindHintNameCollisions(ImmutableArray<Result<AccessorModel>> results)
-    {
-        var collisions = new Dictionary<string, DiagnosticInfo>(StringComparer.Ordinal);
-        var firsts = new Dictionary<string, AccessorModel>(StringComparer.OrdinalIgnoreCase);
-        foreach (var model in results.SelectValue().OrderBy(GetHintName, StringComparer.Ordinal))
-        {
-            var hintName = GetHintName(model);
-            if (!firsts.TryGetValue(hintName, out var first))
-            {
-                firsts.Add(hintName, model);
-            }
-            else if ((GetHintName(first) != hintName) && !collisions.ContainsKey(hintName))
-            {
-                collisions.Add(hintName, new DiagnosticInfo(
+        results.SelectDiagnostics()
+            .Concat(HintNameBuilder.FindCollisions(results.SelectValue(), GetHintName).Values
+                .Select(static x => new DiagnosticInfo(
                     Diagnostics.HintNameCollision,
-                    model.Location,
-                    GetClassName(model.Namespace, model.ClassName),
-                    GetClassName(first.Namespace, first.ClassName)));
-            }
-        }
-        return collisions;
-    }
+                    x.Item.Location,
+                    GetClassName(x.Item.Namespace, x.Item.ClassName),
+                    GetClassName(x.Other.Namespace, x.Other.ClassName))))
+            .Distinct();
 
     private static RegistryEntry CreateRegistryEntry(AccessorModel model)
     {
@@ -226,7 +202,7 @@ public sealed class DataAccessorGenerator : IIncrementalGenerator
 
     private static string EmitRegistryInitializer(ImmutableArray<RegistryEntry> entries)
     {
-        var builder = new SourceBuilder();
+        using var builder = new SourceBuilder();
         builder.AutoGenerated();
         builder.EnableNullable();
         builder.Indent().Append("#pragma warning disable").NewLine();
@@ -270,18 +246,21 @@ public sealed class DataAccessorGenerator : IIncrementalGenerator
         }
     }
 
-    private static void EmitRegistrations(
-        SourceProductionContext context,
+    private sealed record RegistrationSource(string HintName, string Source);
+
+    private static (EquatableArray<RegistrationSource> Sources, EquatableArray<DiagnosticInfo> Diagnostics) BuildRegistrations(
         ImmutableArray<Result<RegistrationMethodModel>> methods,
-        ImmutableArray<RegistryEntry> entries,
-        ImmutableArray<SyntaxTree> trees)
+        ImmutableArray<RegistryEntry> entries)
     {
+        var sources = new List<RegistrationSource>();
+        var diagnostics = new List<DiagnosticInfo>();
+
         // 診断を報告しつつ、実装可能な登録メソッドを出力先クラスごとにまとめる。
         // Report diagnostics and group implementable registration methods by output class.
         var groups = new List<(string Namespace, string ClassName, List<RegistrationMethodModel> Methods)>();
         foreach (var result in methods)
         {
-            context.ReportDiagnostics(result.Diagnostics, trees);
+            diagnostics.AddRange(result.Diagnostics);
             if (!result.HasValue)
             {
                 continue;
@@ -300,11 +279,6 @@ public sealed class DataAccessorGenerator : IIncrementalGenerator
             }
         }
 
-        if (groups.Count == 0)
-        {
-            return;
-        }
-
         // 出力を安定させ、生成ファイル名の衝突を診断する。
         // Stabilize output ordering and diagnose generated file-name collisions.
         var sorted = entries
@@ -317,25 +291,25 @@ public sealed class DataAccessorGenerator : IIncrementalGenerator
             var hintName = HintNameBuilder.BuildWithExtension(String.IsNullOrEmpty(ns) ? "global" : ns, ".Registration.g.cs", className);
             if (hintNames.TryGetValue(hintName, out var other))
             {
-                context.ReportDiagnostic(new DiagnosticInfo(Diagnostics.HintNameCollision, classMethods[0].Location, GetClassName(ns, className), other), trees);
+                diagnostics.Add(new DiagnosticInfo(Diagnostics.HintNameCollision, classMethods[0].Location, GetClassName(ns, className), other));
                 continue;
             }
 
             hintNames.Add(hintName, GetClassName(ns, className));
-            var source = EmitRegistrationClass(context, ns, className, classMethods, sorted, trees);
-            context.AddSource(hintName, SourceText.From(source, Encoding.UTF8));
+            sources.Add(new RegistrationSource(hintName, EmitRegistrationClass(diagnostics, ns, className, classMethods, sorted)));
         }
+
+        return (new EquatableArray<RegistrationSource>(sources), new EquatableArray<DiagnosticInfo>(diagnostics));
     }
 
     private static string EmitRegistrationClass(
-        SourceProductionContext context,
+        List<DiagnosticInfo> diagnostics,
         string ns,
         string className,
         List<RegistrationMethodModel> methods,
-        List<RegistryEntry> entries,
-        ImmutableArray<SyntaxTree> trees)
+        List<RegistryEntry> entries)
     {
-        var builder = new SourceBuilder();
+        using var builder = new SourceBuilder();
         builder.AutoGenerated();
         builder.EnableNullable();
         builder.Indent().Append("#pragma warning disable").NewLine();
@@ -355,18 +329,17 @@ public sealed class DataAccessorGenerator : IIncrementalGenerator
             {
                 builder.NewLine();
             }
-            EmitRegistrationMethod(context, builder, methods[i], entries, trees);
+            EmitRegistrationMethod(diagnostics, builder, methods[i], entries);
         }
         builder.EndScope();
         return builder.ToString();
     }
 
     private static void EmitRegistrationMethod(
-        SourceProductionContext context,
+        List<DiagnosticInfo> diagnostics,
         SourceBuilder builder,
         RegistrationMethodModel method,
-        IEnumerable<RegistryEntry> entries,
-        ImmutableArray<SyntaxTree> trees)
+        IEnumerable<RegistryEntry> entries)
     {
         builder.Indent().Append(method.Signature).NewLine();
         builder.BeginScope();
@@ -382,7 +355,7 @@ public sealed class DataAccessorGenerator : IIncrementalGenerator
         var targets = entries.Where(x => IsRegistrationTarget(method, x)).ToList();
         if (targets.Count == 0)
         {
-            context.ReportDiagnostic(new DiagnosticInfo(Diagnostics.RegistrationNoTarget, method.Location, method.MethodName), trees);
+            diagnostics.Add(new DiagnosticInfo(Diagnostics.RegistrationNoTarget, method.Location, method.MethodName));
         }
 
         foreach (var entry in targets)

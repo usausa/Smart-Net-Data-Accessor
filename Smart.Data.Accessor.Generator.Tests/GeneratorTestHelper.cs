@@ -50,6 +50,9 @@ internal static class GeneratorTestHelper
     internal static GeneratorTestResult Run(string source, params (string Name, string Sql)[] sqlFiles) =>
         CreateRunner(sqlFiles).VerifyCompiles().Run(source);
 
+    internal static GeneratorTestResult RunWithUnsafe(string source, params (string Name, string Sql)[] sqlFiles) =>
+        CreateRunner(sqlFiles).VerifyCompiles().WithAllowUnsafe().Run(source);
+
     // Only the SDA####/SDB#### diagnostics the generators report.
     // 診断シナリオは生成が意図的に壊れる(partial 実装なし等)ため実コンパイル検証はしない。
     // Diagnostic scenarios intentionally leave generation incomplete (missing partial implementations
@@ -61,6 +64,9 @@ internal static class GeneratorTestHelper
     // The IDs of the unsuppressed diagnostics, generator exceptions, compilation errors and warnings in generated files.
     internal static IReadOnlyList<string> GetProblemIds(string source, params (string Name, string Sql)[] sqlFiles) =>
         [.. CreateRunner(sqlFiles).GetProblems(source).Select(static x => x.Id)];
+
+    internal static IReadOnlyList<string> GetProblemIdsWithoutImplementationOutput(string source, params (string Name, string Sql)[] sqlFiles) =>
+        [.. CreateRunner(sqlFiles).WithDisabledOutputs(IncrementalGeneratorOutputKind.Implementation).GetProblems(source).Select(static x => x.Id)];
 
     // For incremental-cache regression tests: a driver with step tracking enabled plus the
     // compilation. Only the core DataAccessorGenerator is wired (the unit under test).

@@ -20,12 +20,8 @@ public sealed class SqlServerQueryBuilderGenerator : IIncrementalGenerator
                 static (node, _) => node is ClassDeclarationSyntax,
                 static (context, cancellation) => SqlServerModelBuilder.Build(context, cancellation))
             .WithTrackingName(ClassScanner.TrackingName);
-        var treeProvider = context.ForAttributeWithMetadataNameSyntaxTrees(
-            ClassScanner.DataAccessorAttributeName,
-            static (node, _) => node is ClassDeclarationSyntax);
 
-        context.RegisterSourceOutput(provider.Combine(treeProvider), static (productionContext, pair) =>
-            productionContext.ReportDiagnostics(pair.Left.Diagnostics, pair.Right));
+        context.ReportDiagnostics(provider.SelectMany(static (model, _) => model.Diagnostics));
         context.RegisterSourceOutput(provider, static (productionContext, model) =>
             SourceOutput.Emit(productionContext, model.Namespace, model.ClassName, model.Accessibility, model.Methods, SqlServerSourceBuilder.EmitMethod, ".SqlServer"));
     }

@@ -68,7 +68,7 @@ internal static class ValueBindingResolver
             {
                 case DbTypeAttributeName when (attribute.ConstructorArguments.Length > 0) && (attribute.ConstructorArguments[0].Value is int dbTypeValue):
                     sawDbType = true;
-                    if (EnumValueHelper.IsDefined(attribute.ConstructorArguments[0]))
+                    if (attribute.ConstructorArguments[0].IsDefinedEnumValue())
                     {
                         dbTypeExpression = $"(global::System.Data.DbType){dbTypeValue}";
                     }
