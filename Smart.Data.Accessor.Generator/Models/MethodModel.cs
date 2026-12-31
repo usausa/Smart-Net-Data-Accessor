@@ -15,7 +15,7 @@ internal enum ReturnShape
     TaskList,            // Task<List<T>> etc.
     ValueTask,           // ValueTask
     ValueTaskScalar,     // ValueTask<T>
-    AsyncEnumerable,     // IAsyncEnumerable<T> — Generator emits await foreach + yield return directly
+    AsyncEnumerable,     // IAsyncEnumerable<T> — Generator emits await ReadAsync loop + yield return directly
     Reader,              // IDataReader / DbDataReader (sync)
     TaskReader,          // Task<IDataReader> / Task<DbDataReader>
     ValueTaskReader // ValueTask<IDataReader> / ValueTask<DbDataReader>

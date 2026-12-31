@@ -8,7 +8,7 @@
   <PropertyGroup>
     <PackageId>Usa.Smart.Data.Accessor</PackageId>
     <Title>Usa.Smart.Data.Accessor</Title>
-    <Description>Source generator based data accessor (prototype).</Description>
+    <Description>Source generator based data accessor.</Description>
     <PackageTags>sourcegenerator;dataaccessor</PackageTags>
     <IncludeBuildOutput>true</IncludeBuildOutput>
     <GeneratePackageOnBuild>false</GeneratePackageOnBuild>
