@@ -75,6 +75,11 @@ public class OrdinalStrategyBenchmark
             Enumerable.Range(1, RowCount).Select(static x =>
                 ExtraWideData.Values(x).SelectMany(static v => new[] { "filler", v }).ToArray())));
 
+        mockInt.Open();
+        mockWide.Open();
+        mockExtraWide.Open();
+        mockExtraWideUnmapped.Open();
+
         accessor = new BenchmarkAccessor();
     }
 #pragma warning restore CA2000

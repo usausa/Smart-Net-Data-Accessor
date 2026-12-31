@@ -90,6 +90,11 @@ public class QueryBenchmark
                 baseTicks + (x * TimeSpan.TicksPerSecond)
             })));
 
+        mockInt.Open();
+        mockWide.Open();
+        mockEnum.Open();
+        mockTicks.Open();
+
         accessor = new BenchmarkAccessor();
     }
 #pragma warning restore CA2000
