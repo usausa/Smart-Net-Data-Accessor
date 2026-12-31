@@ -1657,7 +1657,7 @@ public partial class DiagnosticTests
     [InlineData("MySqlUpsert", "Entity entity, int extra", "extra")]
     [InlineData("MySqlReplace", "Entity entity, int extra", "extra")]
     [InlineData("MySqlInsertIgnore", "Entity entity, int extra", "extra")]
-    public void UnusedBuilderParameterEmitsSda1015(string attribute, string parameters, string unused)
+    public void UnusedBuilderParameterEmitsSda1012(string attribute, string parameters, string unused)
     {
         var diagnostics = GeneratorTestHelper.GetDiagnostics(CreateBuilderParameterSource(attribute, parameters));
 
@@ -1723,7 +1723,7 @@ public partial class DiagnosticTests
     [InlineData("MySqlSelectSingle")]
     [InlineData("PgDelete")]
     [InlineData("PgSelectSingle")]
-    public void EntityParameterWithoutKeyEmitsSda1006(string attribute)
+    public void EntityParameterWithoutKeyEmitsSda1014(string attribute)
     {
         var source = $$"""
             using Smart.Data.Accessor.Attributes;
@@ -1790,7 +1790,7 @@ public partial class DiagnosticTests
     [Theory]
     [InlineData("Select(Table = \"T\")", "int type")]
     [InlineData("Update(Table = \"T\")", "int id")]
-    public void UnresolvableBuilderEmitsOnlySda1005(string attribute, string parameters)
+    public void UnresolvableBuilderEmitsOnlySda1013(string attribute, string parameters)
     {
         var source = $$"""
             using Smart.Data.Accessor.Attributes;
